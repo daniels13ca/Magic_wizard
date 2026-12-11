@@ -2,9 +2,13 @@
 
 Ideas para los próximos días, ordenadas por prioridad. Cada ítem tiene un esfuerzo estimado (S: unas horas, M: un día, L: varios días).
 
-## Estado actual (v0.1)
+## Estado actual (v0.2)
 
 - Pipeline en Python: colección de Moxfield + Scryfall + EDHREC → `datos_mtg.json`
+- Roles desde Scryfall Tagger, con detección por texto como respaldo
+- Cartas fijas, buscador para fijar, reemplazos sugeridos
+- Parejas de comandantes (Partner, Background, Friends forever, Doctor)
+- Decks guardados, con opción de descontar sus cartas al armar otros
 - Constructor en HTML con dos modos: populares (EDHREC) y solo mi colección (temas detectados)
 - Cuotas de roles, brackets con reglas oficiales, bracket máximo por comandante
 - Avisos de tierras básicas faltantes y diagnóstico de cuotas sin cumplir con sugerencias de compra
@@ -18,19 +22,19 @@ Lo que más mejora la calidad de los decks.
 
 | # | Feature | Por qué | Esfuerzo |
 |---|---|---|---|
-| 1 | **Roles con Scryfall Tagger** | Hoy los roles salen de expresiones regulares y se equivocan. Scryfall tiene etiquetas curadas por la comunidad (`otag:ramp`, `otag:removal`, `otag:card-advantage`, `otag:sweeper`) que se pueden bajar una vez por semana con su API de búsqueda | M |
-| 2 | **Partner, Background y Friends Forever** | Hoy cada comandante va solo. Combinar parejas abre decks nuevos y cambia la identidad de color | M |
+| 1 | ✅ **Roles con Scryfall Tagger** | Hoy los roles salen de expresiones regulares y se equivocan. Scryfall tiene etiquetas curadas por la comunidad (`otag:ramp`, `otag:removal`, `otag:card-advantage`, `otag:sweeper`) que se pueden bajar una vez por semana con su API de búsqueda | M |
+| 2 | ✅ **Partner, Background y Friends Forever** | Hoy cada comandante va solo. Combinar parejas abre decks nuevos y cambia la identidad de color | M |
 | 3 | **Combos con Commander Spellbook** | Detectar combos completos o a una carta de distancia en tu colección. También completa las reglas de bracket (los brackets 1 y 2 no permiten combos de dos cartas) | M |
-| 4 | **Cartas fijas** | Poder fijar cartas que siempre entran, además de excluir. El resto del deck se arma alrededor | S |
-| 5 | **Reemplazos sugeridos** | Al quitar una carta, mostrar 3 alternativas de tu colección con el mismo rol y curva parecida | S |
+| 4 | ✅ **Cartas fijas** | Poder fijar cartas que siempre entran, además de excluir. El resto del deck se arma alrededor | S |
+| 5 | ✅ **Reemplazos sugeridos** | Al quitar una carta, mostrar 3 alternativas de tu colección con el mismo rol y curva parecida | S |
 | 6 | **Elegir el tema a mano** | En "Solo mi colección", poder forzar un tema (por ejemplo Tokens o Villain) cuando el comandante tiene varios | S |
 
 ## Siguiente: varios decks y compras
 
 | # | Feature | Por qué | Esfuerzo |
 |---|---|---|---|
-| 7 | **Portafolio de decks** | Armar varios decks a la vez sin repetir cartas y repartiendo las básicas. Hoy cada deck se calcula por separado | L |
-| 8 | **Decks guardados** | Guardar los decks armados con nombre, fecha y ajustes, y compararlos entre versiones | M |
+| 7 | **Portafolio de decks** | Armar varios decks a la vez sin repetir cartas y repartiendo las básicas. Ya existe la base: "Descontar las cartas de mis otros decks guardados". Falta optimizar el reparto entre varios decks a la vez | L |
+| 8 | ✅ **Decks guardados** | Guardar los decks armados con nombre, fecha y ajustes, y compararlos entre versiones | M |
 | 9 | **Lista de compras consolidada** | Juntar en una sola lista lo que falta para varios decks, ordenado por cuántos decks mejora cada carta | M |
 | 10 | **Presupuesto** | "Tengo $30: ¿qué compro?". Elegir la combinación de cartas que más sube el puntaje de uno o varios decks sin pasarse del monto | M |
 | 11 | **Precios en pesos** | Convertir USD a COP con una tasa configurable | S |
@@ -54,7 +58,7 @@ Lo que más mejora la calidad de los decks.
 | C | **Comparación lado a lado** | Ver la versión popular y la de solo mi colección en dos columnas, con las diferencias resaltadas | M |
 | D | **Pestañas en móvil** | En pantallas pequeñas, pestañas "Comandantes" y "Deck" en vez de apilar todo | S |
 | E | **Ordenar el ranking** | Hacer clic en las columnas para ordenar por encaje, cartas que tienes, bracket o color | S |
-| F | **Buscador de cartas** | Agregar a mano cualquier carta de tu colección al deck | S |
+| F | ✅ **Buscador de cartas** | Agregar a mano cualquier carta de tu colección al deck (se hizo como "Fijar una carta") | S |
 | G | **Aviso de datos viejos** | Mostrar cuándo se generó el JSON y avisar si tiene más de dos semanas | S |
 | H | **Explicaciones en contexto** | Íconos de ayuda en roles, brackets y encaje que expliquen cómo se calcula cada uno | S |
 | I | **Nombres en español** | Mostrar el nombre en español cuando la carta lo tenga en Scryfall | S |
@@ -67,6 +71,12 @@ Lo que más mejora la calidad de los decks.
 - Un `Makefile` con `make datos` y `make app` para no recordar los comandos.
 - Una prueba de punta a punta con los datos simulados de `tests/` que se pueda correr antes de cada cambio.
 - Detectar automáticamente cuando Scryfall o EDHREC cambien de formato y mostrar un mensaje claro, como pasó con el JSONL de Scryfall.
+
+## Pendientes que salieron de v0.2
+
+- **Exportar e importar decks guardados.** Hoy viven en el navegador. Un botón para copiarlos como JSON y otro para pegarlos permitiría pasarlos a otro equipo o versionarlos en el repo.
+- **EDHREC para parejas.** Hoy las recomendaciones de una pareja son la unión de las de cada comandante. EDHREC tiene páginas propias para parejas que darían mejores sugerencias.
+- **Verificar los nombres de las etiquetas de Tagger** en la primera corrida real y quitar los que no existan.
 
 ## Ideas sueltas
 

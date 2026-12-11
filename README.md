@@ -24,7 +24,7 @@ python3 mtg_pipeline.py --coleccion data/Coleccion.csv --excluir decks/*.txt
 open constructor.html
 ```
 
-La primera vez descarga el bulk de Scryfall (unos 150 MB) y consulta EDHREC para cada comandante posible de tu colección, así que tarda un par de minutos. Todo queda en `cache_mtg/`: Scryfall se renueva cada 7 días y EDHREC cada 14.
+La primera vez descarga el bulk de Scryfall (unos 150 MB), las etiquetas de roles de Scryfall Tagger y consulta EDHREC para cada comandante posible de tu colección, así que tarda unos minutos. Todo queda en `cache_mtg/`: Scryfall y Tagger se renuevan cada 7 días y EDHREC cada 14.
 
 ### Opciones del script
 
@@ -37,6 +37,7 @@ La primera vez descarga el bulk de Scryfall (unos 150 MB) y consulta EDHREC para
 | `--max-comandantes` | Límite de comandantes a consultar en EDHREC (por defecto 250) |
 | `--sin-red` | No descarga nada, usa solo la caché |
 | `--scryfall-archivo` | Usa un `oracle-cards.json` que ya tengas |
+| `--sin-tagger` | No usa Scryfall Tagger: detecta los roles solo por el texto de las cartas |
 
 ## Dos modos
 
@@ -49,13 +50,25 @@ La primera vez descarga el bulk de Scryfall (unos 150 MB) y consulta EDHREC para
 2. Les da un puntaje. En modo popular: si EDHREC las recomienda, pesa la sinergia y el % de decks que las juegan. Si no, usa coincidencias de tipos de criatura y temas (tokens, contadores +1/+1, artefactos, etc.) con el texto del comandante. En modo "Solo mi colección" solo cuentan los temas detectados, con más peso para las tribus que el comandante nombra. En ambos modos penaliza un poco las cartas de 6 o más de maná.
 3. Llena primero las cuotas de wipes, remoción, ramp y robo, y completa con las cartas de mejor puntaje cuidando que no haya más de 6 cartas caras.
 4. Agrega las tierras no básicas útiles (las que producen tus colores o que EDHREC recomienda) y completa con básicas en proporción a los símbolos de maná del deck.
-5. Respeta el bracket: 0 Game Changers en brackets 1 y 2, hasta 3 en el bracket 3, sin límite en 4 y 5.
+5. Respeta el bracket: 0 Game Changers en brackets 1 y 2, hasta 3 en el bracket 3, sin límite en 4 y 5. Tampoco permite destrucción masiva de tierras hasta el bracket 3 ni turnos extra en los brackets 1 y 2.
 
-En la página puedes mover las cuotas, quitar cartas con la × (se reemplazan solas y quedan excluidas para ese comandante), ver las cartas recomendadas que te faltan con su precio y copiar la lista en formato de texto para importarla en Moxfield. El comandante va en la primera línea: al importar, márcalo como comandante si Moxfield no lo detecta.
+### Roles de las cartas
 
-Los roles (ramp, robo, remoción, wipe) se detectan con expresiones regulares sobre el texto oracle. No son perfectos: si una carta queda mal clasificada, ajusta los patrones `R_RAMP`, `R_DRAW`, `R_REMOVAL` y `R_WIPE` en el script.
+Ramp, robo, remoción y wipes salen de las etiquetas de [Scryfall Tagger](https://tagger.scryfall.com), que mantiene la comunidad (`otag:ramp`, `otag:draw`, `otag:removal`, `otag:sweeper` y variantes). Las cartas de los últimos 120 días que todavía no tienen etiquetas, y cualquier rol cuya descarga falle, se detectan con expresiones regulares sobre el texto oracle (`R_RAMP`, `R_DRAW`, `R_REMOVAL` y `R_WIPE` en el script). La página muestra cuál de las dos fuentes usó tu JSON.
+
+## Qué puedes hacer en la página
+
+- **Ajustar cuotas y bracket.** Cada comandante muestra el bracket más alto que alcanza con tus cartas y si te faltan tierras básicas.
+- **Fijar cartas (☆).** Una carta fijada entra siempre y el deck se arma alrededor. También puedes fijar cualquier carta de tu colección desde el buscador "Fijar una carta".
+- **Ver reemplazos (⇄).** Muestra 3 alternativas de tu colección con el mismo rol y una curva parecida. "Usar" cambia una por otra.
+- **Quitar cartas (×).** Se reemplazan solas y quedan excluidas para ese comandante. Las devuelves desde "Excluidas".
+- **Cuotas sin cumplir.** Si falta ramp, robo, remoción o wipes, explica por qué y sugiere qué comprar según EDHREC, con precio.
+- **Parejas de comandantes.** Partner, Partner with, Friends forever, Choose a Background y Doctor's companion aparecen en el ranking como "Pareja", con la identidad de color combinada.
+- **Mis decks.** Guarda decks con nombre, ábrelos después con sus ajustes, fijadas y excluidas, y ve qué cambió desde que los guardaste. Con "Descontar las cartas que ya están en mis otros decks guardados", un deck nuevo no usa cartas ni básicas que ya estén en otro.
+- **Copiar para Moxfield.** El comandante (o los dos) va en las primeras líneas: al importar, márcalo como comandante si Moxfield no lo detecta.
+
+Los decks guardados, las fijadas y las excluidas quedan en el navegador (localStorage). Si abres la página en otro navegador o borras sus datos, no aparecen.
 
 ## Pendiente
 
-- Comandantes con Partner o Background (hoy se tratan como comandantes individuales).
-- Tierras utilitarias en decks monocolor que EDHREC no recomienda.
+Ver [ROADMAP.md](ROADMAP.md).

@@ -8,7 +8,13 @@ Uso (desde la raíz del repo):
 import csv, json, hashlib, os, random, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from mtg_pipeline import slug_edhrec, es_token_moxfield
+# Cartas extra que se agregan a la colección de prueba para cubrir parejas de comandantes
+EXTRA_COLECCION = ["Tymna the Weaver", "Thrasios, Triton Hero", "Wilson, Refined Grizzly", "Raised by Giants"]
 REAL = {
+ "Tymna the Weaver": ("Legendary Creature — Human Cleric","{1}{W}{B}",3,"WB","Lifelink. At the beginning of your postcombat main phase, you may pay X life, where X is the number of opponents that were dealt combat damage this turn. If you do, draw X cards. Partner",[],["Lifelink","Partner"]),
+ "Thrasios, Triton Hero": ("Legendary Creature — Merfolk Wizard","{G}{U}",2,"GU","{4}: Scry 1, then reveal the top card of your library. If it's a land card, put it onto the battlefield tapped. Otherwise, draw a card. Partner",[],["Partner"]),
+ "Wilson, Refined Grizzly": ("Legendary Creature — Bear Warrior","{1}{G}",2,"G","Choose a Background. Reach, trample, ward {2}",[],["Choose a background","Reach","Trample","Ward"]),
+ "Raised by Giants": ("Legendary Enchantment — Background","{5}{G}",6,"G","Commander creatures you own have base power and toughness 10/10 and are Giants in addition to their other types.",[],[]),
  "Sol Ring": ("Artifact","{1}",1,"","{T}: Add {C}{C}.",["C"]),
  "Arcane Signet": ("Artifact","{2}",2,"","{T}: Add one mana of any color in your commander's color identity.",[]),
  "Cultivate": ("Sorcery","{2}{G}",3,"G","Search your library for up to two basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand, then shuffle.",[]),
@@ -38,12 +44,18 @@ REAL = {
  "Greater Good": ("Enchantment","{2}{G}{G}",4,"G","Sacrifice a creature: Draw cards equal to the sacrificed creature's power, then discard three cards.",[]),
 }
 rows = list(csv.DictReader(open(sys.argv[1], encoding="utf-8-sig")))
-names = sorted({r["Name"] for r in rows if not es_token_moxfield(r["Edition"].lower())})
+names = sorted({r["Name"] for r in rows if not es_token_moxfield(r["Edition"].lower())} | set(EXTRA_COLECCION))
+# CSV de prueba con las cartas extra
+with open("coleccion_prueba.csv", "w", newline="", encoding="utf-8") as f:
+    w = csv.DictWriter(f, fieldnames=rows[0].keys()); w.writeheader(); w.writerows(rows)
+    for n in EXTRA_COLECCION: w.writerow({**rows[0], "Name": n, "Edition": "cmr", "Count": "1"})
 cards = []
 for n in names:
     h = int(hashlib.md5(n.encode()).hexdigest(), 16); rnd = random.Random(h)
+    kws = []
     if n in REAL:
-        t, mc, cmc, ci, txt, pm = REAL[n]
+        t, mc, cmc, ci, txt, pm, *resto = REAL[n]
+        kws = resto[0] if resto else []
     else:
         ci = "".join(c for c in "WUBRG" if rnd.random() < 0.28) or rnd.choice("WUBRG")
         cmc = rnd.randint(1, 6)
@@ -56,7 +68,8 @@ for n in names:
                           "Whenever you cast a spell, put a +1/+1 counter on target creature.", "Trample"])
         pm = []
     c = {"name": n, "layout": "normal", "type_line": t, "mana_cost": mc, "cmc": cmc,
-         "oracle_text": txt, "color_identity": list(ci), "keywords": [],
+         "oracle_text": txt, "color_identity": list(ci), "keywords": kws,
+         "released_at": "2026-12-01" if n.startswith("A.I.M.") else "2020-01-01",
          "legalities": {"commander": "legal"}, "produced_mana": pm,
          "prices": {"usd": "%.2f" % rnd.uniform(0.1, 6)}, "game_changer": n in ("Gilded Lotus",)}
     if " // " in n:
@@ -74,6 +87,14 @@ for extra in ["Craterhoof Behemoth", "Eldrazi Monument", "Kodama's Reach", "Hero
 cards.append({"name": "Beast", "layout": "token", "type_line": "Token Creature — Beast", "color_identity": ["G"]})
 os.makedirs("cache_mtg/edhrec", exist_ok=True)
 json.dump(cards, open("cache_mtg/oracle-cards.json", "w"))
+# Tagger simulado: algunas cartas reales en cada etiqueta, el resto queda sin rol
+os.makedirs("cache_mtg/tagger", exist_ok=True)
+tags = {"ramp": ["sol ring", "arcane signet", "cultivate", "farseek", "rampant growth", "llanowar elves", "elvish mystic", "gilded lotus"],
+        "draw": ["harmonize", "greater good"], "card-draw": [],
+        "removal": ["beast within", "chaos warp", "swords to plowshares", "path to exile", "counterspell"],
+        "sweeper": ["blasphemous act", "cleansing nova"]}
+for t in ["spot-removal", "board-wipe", "boardwipe", "mass-removal"]: tags.setdefault(t, [])
+for t, ns in tags.items(): json.dump(ns, open(f"cache_mtg/tagger/{t}.json", "w"))
 # EDHREC simulado para 3 comandantes, formato container.json_dict.cardlists
 pool = [c["name"] for c in cards if c.get("layout") != "token"]
 for cmd in ["Ghalta, Primal Hunger", "Galactus, Devourer of Worlds", "Hulk, Gamma Goliath"]:

@@ -23,6 +23,7 @@ import sys
 import time
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 
@@ -222,23 +223,119 @@ _C = {k: [re.compile(p) for p in v] for k, v in
       {"ramp": R_RAMP, "robo": R_DRAW, "remocion": R_REMOVAL, "wipe": R_WIPE, "proteccion": R_PROTEC}.items()}
 
 
-def roles(c):
-    tl = c.get("type_line", "").lower()
-    if "land" in tipo_frontal(c).lower():
-        return ["tierra"]
+# ---------------------------------------------------------------- Scryfall Tagger
+# Etiquetas curadas por la comunidad en tagger.scryfall.com. Se prueban varios nombres por rol
+# y se unen los resultados; si un nombre no existe, Scryfall responde 404 y se ignora.
+TAGGER = {
+    "ramp": ["ramp"],
+    "robo": ["draw", "card-draw"],
+    "remocion": ["removal", "spot-removal"],
+    "wipe": ["sweeper", "board-wipe", "boardwipe", "mass-removal"],
+}
+TAGS = {}           # rol -> set(claves) cuando la descarga funcionó
+DIAS_CARTA_NUEVA = 120
+
+
+def bajar_tag(tag, cache_dir, sin_red):
+    ruta = os.path.join(cache_dir, "tagger", tag + ".json")
+    if os.path.exists(ruta) and (sin_red or time.time() - os.path.getmtime(ruta) < 7 * 86400):
+        with open(ruta, encoding="utf-8") as f:
+            return set(json.load(f))
+    if sin_red:
+        return None
+    url = "https://api.scryfall.com/cards/search?" + urllib.parse.urlencode(
+        {"q": f"otag:{tag} game:paper", "unique": "cards"})
+    nombres = set()
+    while url:
+        data = http_json(url)
+        time.sleep(0.12)  # Scryfall pide máximo 10 consultas por segundo
+        if not data or data.get("object") == "error":
+            break
+        nombres.update(clave(c["name"]) for c in data.get("data", []))
+        url = data.get("next_page") if data.get("has_more") else None
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as f:
+        json.dump(sorted(nombres), f)
+    return nombres
+
+
+def cargar_tagger(cache_dir, sin_red):
+    log("Leyendo roles de Scryfall Tagger...")
+    for rol, tags in TAGGER.items():
+        total = set()
+        for tag in tags:
+            try:
+                r = bajar_tag(tag, cache_dir, sin_red)
+            except Exception as e:  # noqa: BLE001
+                log(f"  aviso: no se pudo bajar otag:{tag} ({e})")
+                r = None
+            if r:
+                total |= r
+        if total:
+            TAGS[rol] = total
+        log(f"  {rol:<9} {len(total):>6,} cartas" + ("" if total else "  (sin datos, se usa detección por texto)"))
+
+
+def es_nueva(c):
+    try:
+        f = datetime.strptime(c.get("released_at", ""), "%Y-%m-%d")
+    except ValueError:
+        return False
+    return (datetime.now() - f).days <= DIAS_CARTA_NUEVA
+
+
+def roles_texto(c):
     txt = texto_oracle(c).lower()
     # quitar el recordatorio entre paréntesis para no confundir
     txt = re.sub(r"\([^)]*\)", "", txt)
-    r = []
-    for rol, pats in _C.items():
-        if any(p.search(txt) for p in pats):
-            r.append(rol)
+    return [rol for rol, pats in _C.items() if any(p.search(txt) for p in pats)]
+
+
+def roles(c):
+    """Devuelve (roles, fuente). Tagger manda; el texto cubre cartas recién salidas y roles sin datos."""
+    tl = c.get("type_line", "").lower()
+    if "land" in tipo_frontal(c).lower():
+        return ["tierra"], "tipo"
+    por_texto = roles_texto(c)
+    k = clave(c["name"])
+    if not TAGS or (es_nueva(c) and not any(k in s for s in TAGS.values())):
+        r, fuente = por_texto, "texto"
+    else:
+        r = [rol for rol in TAGGER if (k in TAGS[rol] if rol in TAGS else rol in por_texto)]
+        r += [x for x in por_texto if x not in TAGGER]  # protección sigue por texto
+        fuente = "tagger"
     if "wipe" in r and "remocion" in r:
         r.remove("remocion")
     # criaturas con "add {" que son ramp real (dorks) sí cuentan; auras/equipos raros no importan
-    if "ramp" in r and "creature" in tl and c.get("cmc", 9) > 4:
+    if "ramp" in r and "creature" in tl and c.get("cmc", 9) > 4 and fuente == "texto":
         r.remove("ramp")
-    return r
+    return r, fuente
+
+
+def pareja(c):
+    """Tipo de emparejamiento de comandantes: Partner, Background, Friends forever, Doctor."""
+    kws = [k.lower() for k in c.get("keywords", [])]
+    txt = re.sub(r"\([^)]*\)", "", texto_oracle(c))
+    tf = tipo_frontal(c)
+    if "Background" in tf and "Enchantment" in tf:
+        return "background"
+    if "choose a background" in kws or re.search(r"choose a background", txt, re.I):
+        return "bg"
+    if "friends forever" in kws:
+        return "friends"
+    if "doctor's companion" in kws or "Doctor's companion" in txt:
+        return "companion"
+    if "Time Lord Doctor" in tf:
+        return "doctor"
+    m = re.search(r"Partner with ([^\n(]+)", txt)
+    if m:
+        return "with:" + clave(m.group(1).strip())
+    m = re.search(r"Partner\s*[—-]\s*([^\n(]+)", txt)
+    if m:
+        return "grp:" + m.group(1).strip().lower()
+    if "partner" in kws:
+        return "partner"
+    return None
 
 
 def resumen_carta(c, qty=0):
@@ -247,6 +344,7 @@ def resumen_carta(c, qty=0):
     if "—" in tipo_frontal(c):
         sub = [s for s in tipo_frontal(c).split("—", 1)[1].split() if s]
     precio = (c.get("prices") or {}).get("usd") or (c.get("prices") or {}).get("usd_foil")
+    rs, fuente = roles(c)
     return {
         "n": c["name"],
         "q": qty,
@@ -257,7 +355,9 @@ def resumen_carta(c, qty=0):
         "mc": c.get("mana_cost") or (c.get("card_faces") or [{}])[0].get("mana_cost", ""),
         "txt": texto_oracle(c)[:700],
         "kw": c.get("keywords", []),
-        "r": roles(c),
+        "r": rs,
+        "rf": fuente,
+        "pw": pareja(c),
         "gc": bool(c.get("game_changer")),
         "leg": (c.get("legalities") or {}).get("commander") == "legal",
         "pm": c.get("produced_mana", []),
@@ -361,10 +461,13 @@ def main():
     ap.add_argument("--max-comandantes", type=int, default=250)
     ap.add_argument("--sin-red", action="store_true")
     ap.add_argument("--scryfall-archivo")
+    ap.add_argument("--sin-tagger", action="store_true", help="Detectar roles solo por texto")
     a = ap.parse_args()
 
     os.makedirs(a.cache, exist_ok=True)
     indice = cargar_scryfall(a.cache, a.scryfall_archivo, a.sin_red)
+    if not a.sin_tagger:
+        cargar_tagger(a.cache, a.sin_red)
 
     log(f"Leyendo colección {a.coleccion}...")
     filas = leer_coleccion(a.coleccion)
@@ -432,7 +535,8 @@ def main():
         log(f"  {c['n']:<45} {c['ci'] or 'C':<5} {tengo:>3}/{len(c['recs'])} recomendadas en tu colección")
 
     salida = {
-        "version": 1,
+        "version": 2,
+        "roles_fuente": "tagger" if TAGS else "texto",
         "generado": datetime.now().isoformat(timespec="minutes"),
         "fuente": os.path.basename(a.coleccion),
         "coleccion": coleccion,
