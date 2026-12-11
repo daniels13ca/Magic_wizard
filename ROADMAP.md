@@ -16,6 +16,26 @@ Ideas para los próximos días, ordenadas por prioridad. Cada ítem tiene un esf
 
 ---
 
+## Principio: aplicación general
+
+Magic Wizard tiene que servirle a cualquier jugador con cualquier colección, no solo a la colección con la que se probó. Cada feature nueva se valida contra eso: nada de nombres de cartas, sets, formatos de exportación ni supuestos de una colección en particular dentro de la lógica.
+
+### Lo que hoy todavía es específico
+
+| # | Qué | Problema | Esfuerzo |
+|---|---|---|---|
+| G1 | **Solo lee CSV de Moxfield** | Las columnas `Name`, `Count` y `Edition`, y la regla para descartar tokens (códigos de set como `tblc` o `amsh`), son de Moxfield. Faltan Archidekt, ManaBox, Deckbox, TCGplayer y una lista de texto plano (`1 Sol Ring`). Detectar el formato por las columnas y, en texto plano, descartar tokens según Scryfall y no según el código de set | M |
+| G2 | **Hay que correr Python** | Un jugador cualquiera no va a instalar nada. La versión general debería ser una página web donde subes tu archivo y listo. Scryfall permite consultas desde el navegador (su endpoint `/cards/collection` resuelve 75 cartas por consulta, sin bajar 150 MB). Falta confirmar si EDHREC también lo permite; si no, haría falta un proxy pequeño o dejar el script como opción avanzada | L |
+| G3 | **Las básicas se cuentan como cartas de la colección** | Mucha gente no registra sus básicas y las tiene de sobra. Agregar una opción "Tengo básicas ilimitadas", activada por defecto cuando la colección no trae básicas | S |
+| G4 | **Exportación solo para Moxfield** | Copiar la lista en el formato de Archidekt, MTGO/Arena y texto plano | S |
+| G5 | **Solo en español** | Interfaz en español e inglés, con el idioma del navegador por defecto. Los textos están hoy mezclados con el código: moverlos a un diccionario | M |
+| G6 | **Los decks guardados viven en un navegador** | Exportar e importar decks guardados como archivo, para no depender del navegador ni del equipo | S |
+| G7 | **Datos de prueba atados a una colección** | Las pruebas usan la colección del autor. Armar colecciones de prueba variadas: una pequeña de un solo color, una grande de varios colores, una sin básicas, una con cartas en otros idiomas, una con parejas de comandantes | M |
+| G8 | **Rendimiento con colecciones grandes** | Probado con unas 650 cartas distintas. Una colección de 5.000 o 10.000 cartas y 500 comandantes posibles puede volver lento el ranking. Medirlo y, si hace falta, calcular el ranking en un Web Worker | M |
+| G9 | **Cartas en otros idiomas** | Algunos exportadores dan el nombre impreso (por ejemplo, en español) y no el nombre en inglés. Resolver por nombre impreso o por set y número de coleccionista | M |
+
+---
+
 ## Ahora: precisión del motor
 
 Lo que más mejora la calidad de los decks.
