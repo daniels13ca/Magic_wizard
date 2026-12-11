@@ -1,0 +1,11 @@
+# Caché y datos generados
+cache_mtg/
+datos_mtg.json
+*.tmp
+
+# Tu colección y decks (quita estas líneas si quieres versionarlos)
+data/
+decks/
+
+__pycache__/
+.DS_Store

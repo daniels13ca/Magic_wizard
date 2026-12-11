@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Magic Wizard: constructor de Commander</title>
+<meta name="claude:search" content="Constructor de decks de Commander de Magic: The Gathering a partir de una colección propia. Se arrastra un archivo JSON generado por un script, se ve un ranking de comandantes, se ajustan cuotas de ramp, robo y remoción y se copia la lista para Moxfield. Herramienta tipo deck builder con curva de maná y lista de cartas faltantes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: herramienta de mesa de juego, precisa y tranquila
+   IDEA: el marco negro de una carta de Magic con su caja de texto clara
+   PICTURE: el propio deck armado, con curva de maná y pips de color
+   COLOUR and TYPE: tinta casi negra, papel blanco, los cinco colores de maná como acentos. Cinzel + Source Sans 3
+   LAYOUT: barra de carga arriba, ranking a la izquierda, deck a la derecha; se apila en móvil */
+:root{color-scheme:light dark;--bg:light-dark(#f6f6f8,#101014);--card:light-dark(#fff,#1a1a20);--ink:light-dark(#16161b,#ececf1);--mut:light-dark(#62626d,#9d9daa);--line:light-dark(#e2e2e8,#2c2c35);--frame:light-dark(#16161b,#050507);--acc:light-dark(#2f6fd6,#79a6ff);--W:#f3ecc8;--U:#3c7fd0;--B:#3a302c;--R:#d4502c;--G:#2f8f4e;--C:#b9b4ad}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Source Sans 3",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Cinzel,Georgia,serif;font-weight:700;line-height:1.1;margin:0;text-wrap:balance}
+button,select,input{font:inherit;color:inherit}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-weight:600}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn:focus-visible,select:focus-visible,input:focus-visible,tr:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.pip{display:inline-block;width:14px;height:14px;border-radius:50%;border:1px solid #0004;vertical-align:-2px;margin-right:2px}
+.mut{color:var(--mut)}.sm{font-size:14px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{background:var(--frame);color:#f2f2f6;padding:22px max(4vw,16px) 26px}
+.top h1{font-size:clamp(26px,4vw,40px)}
+.top p{margin:6px 0 16px;color:#b8b8c4;max-width:70ch}
+.drop{display:flex;flex-wrap:wrap;gap:12px;align-items:center;border:2px dashed #ffffff40;border-radius:12px;padding:14px 16px}
+.drop.on{border-color:#79a6ff;background:#79a6ff18}
+.drop .btn{background:#fff;color:#111;border:0}
+#estado{color:#d8d8e2;font-size:15px}
+</style>
+<header class="top">
+  <h1>Magic Wizard</h1>
+  <p>Constructor de Commander a partir de tu colección. Corre <code>mtg_pipeline.py</code> y arrastra aquí el <code>datos_mtg.json</code> que genera.</p>
+  <label class="drop" id="drop">
+    <input type="file" id="archivo" accept=".json,application/json" hidden>
+    <span class="btn" role="button">Elegir datos_mtg.json</span>
+    <span id="estado">o suéltalo en este recuadro</span>
+  </label>
+</header>
+
+<style>
+.wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:20px;padding:20px max(4vw,16px) 40px;max-width:1400px;margin:0 auto}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+.panel h2{font-size:22px;margin-bottom:12px}
+.filtros{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.filtros input,.filtros select{min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px;font-size:16px;flex:1 1 140px}
+.filtros input{flex-basis:100%}
+.tabla{max-height:640px;overflow:auto;border-top:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{position:sticky;top:0;background:var(--card);text-align:left;font-size:13px;color:var(--mut);font-weight:600;padding:8px 6px;border-bottom:1px solid var(--line)}
+td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+tbody tr{cursor:pointer}tbody tr:hover{background:light-dark(#f1f4fb,#222232)}
+td.tc{white-space:normal;font-size:14px;line-height:1.3}
+tr.sel{background:light-dark(#e4ecfb,#23304d)!important}
+.bar{height:6px;border-radius:3px;background:var(--line);margin-top:4px}.bar i{display:block;height:100%;border-radius:3px;background:var(--acc)}
+.vacio{padding:24px 4px;color:var(--mut)}
+.modo{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:10px;padding:3px;margin-bottom:10px;background:var(--bg)}
+.modo button{min-height:40px;border:0;border-radius:8px;background:none;cursor:pointer;font-weight:600;color:var(--mut)}
+.modo button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px #0002}
+.ayuda{font-size:14px;color:var(--mut);margin:0 0 10px}
+.temas{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.temas span{font-size:13px;border-radius:12px;padding:2px 10px;background:light-dark(#e9eefb,#24304a)}
+.vacio ol{margin:8px 0 0;padding-left:20px}
+</style>
+<main class="wrap">
+<section class="panel" aria-labelledby="h-rank">
+  <h2 id="h-rank">Comandantes</h2>
+  <div class="modo" role="group" aria-label="Criterio">
+    <button data-modo="popular" aria-pressed="true">Populares (EDHREC)</button>
+    <button data-modo="propio" aria-pressed="false">Solo mi colección</button>
+  </div>
+  <p class="ayuda" id="ayudaModo"></p>
+  <p class="ayuda">B2, B3 o B4: el bracket más alto que alcanza cada comandante con tus cartas.</p>
+  <div class="filtros">
+    <input id="buscar" type="search" placeholder="Buscar comandante" aria-label="Buscar comandante">
+    <select id="fcolor" aria-label="Filtrar por color"><option value="">Todos los colores</option><option>W</option><option>U</option><option>B</option><option>R</option><option>G</option></select>
+    <select id="fbracket" aria-label="Filtrar por bracket máximo"><option value="">Cualquier bracket</option><option value="2">Llega hasta B2</option><option value="3">Llega hasta B3</option><option value="4">Llega hasta B4</option></select>
+    <label class="chk"><input type="checkbox" id="fbas"> Solo los que puedo armar con mis tierras básicas</label>
+  </div>
+  <div class="tabla"><table class="stack">
+    <thead><tr><th>Comandante</th><th class="num" id="thCol">Recomendadas que tienes</th><th class="num">Encaje</th></tr></thead>
+    <tbody id="ranking"></tbody>
+  </table></div>
+  <div class="vacio" id="vacioRank">
+    <strong>Aún no hay datos.</strong>
+    <ol><li>En tu terminal: <code>python mtg_pipeline.py --coleccion tu_coleccion.csv</code></li>
+    <li>Arrastra el <code>datos_mtg.json</code> a la barra de arriba.</li>
+    <li>Elige un comandante y ajusta las cuotas.</li></ol>
+  </div>
+</section>
+
+<style>
+.cab{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:12px}
+.cab h2{font-size:clamp(22px,3vw,30px)}
+.ajustes{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 16px;padding:12px 0;border-block:1px solid var(--line);margin-bottom:14px}
+.ajustes label{font-size:14px;color:var(--mut);display:flex;flex-direction:column;gap:2px}
+.ajustes b{color:var(--ink)}
+.ajustes input[type=range]{width:100%;min-height:32px;accent-color:var(--acc)}
+.ajustes select{min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 8px;font-size:16px}
+.resumen{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
+@media(max-width:600px){.resumen{grid-template-columns:minmax(0,1fr)}}
+.curva{display:flex;align-items:flex-end;gap:6px;height:120px;padding-top:18px}
+.curva div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;font-size:13px}
+.curva span.b{width:100%;background:var(--acc);border-radius:4px 4px 0 0;min-height:2px}
+.curva em{font-style:normal;color:var(--mut)}
+.roles{list-style:none;margin:0;padding:0;font-size:15px}
+.roles li{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dotted var(--line)}
+.roles .bajo{color:var(--R);font-weight:700}
+.grupos{columns:2 280px;column-gap:24px}
+.grupo{break-inside:avoid;margin-bottom:16px}
+.grupo h3{font-size:15px;margin:0 0 4px;font-weight:700}
+.grupo ul{list-style:none;margin:0;padding:0}
+.grupo li{display:flex;gap:6px;align-items:baseline;font-size:15px;padding:2px 0}
+.grupo li .nm{flex:1}
+.grupo li button{border:0;background:none;color:var(--mut);cursor:pointer;min-width:32px;min-height:28px;font-size:16px}
+.grupo li button:hover{color:var(--R)}
+.tag{font-size:12px;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--mut);white-space:nowrap}
+.tag.gc{border-color:var(--R);color:var(--R)}
+.aviso{background:light-dark(#fff4e5,#3a2a12);border-radius:8px;padding:10px 12px;font-size:15px;margin-bottom:12px}
+.tag.falta{border-color:var(--R);color:var(--R)}
+.chk{display:flex;align-items:center;gap:8px;font-size:15px;min-height:36px;flex-basis:100%;cursor:pointer}.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.tag.b2{border-color:var(--G);color:var(--G)}.tag.b3{border-color:#c98a00;color:#b07800}.tag.b4{border-color:var(--R);color:var(--R)}
+.cortos{border:1px solid var(--line);border-left:4px solid var(--R);border-radius:8px;padding:12px 14px;margin-bottom:16px}
+.cortos h3{font-size:16px;margin:0 0 8px}
+.corto{padding:8px 0;border-top:1px dotted var(--line)}.corto:first-of-type{border-top:0}
+.corto p{margin:0 0 4px;font-size:15px}
+.corto ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 16px}
+.corto li{display:flex;justify-content:space-between;gap:8px;font-size:14px}
+.corto li span:last-child{color:var(--mut);white-space:nowrap;font-variant-numeric:tabular-nums}
+.info{background:light-dark(#eef3fc,#1e2a40);border-radius:8px;padding:10px 12px;font-size:15px;margin-bottom:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 14px}
+.chips button{border:1px solid var(--line);border-radius:16px;background:var(--bg);padding:4px 10px;cursor:pointer;font-size:14px;min-height:32px}
+details{margin-top:12px}summary{cursor:pointer;font-weight:700;min-height:32px}
+</style>
+<section class="panel" aria-labelledby="h-deck" id="panelDeck" hidden>
+  <div class="cab">
+    <div><h2 id="h-deck">Deck</h2><div class="mut sm" id="subDeck"></div><div class="temas" id="temasDeck"></div></div>
+    <button class="btn pri" id="copiar">Copiar lista para Moxfield</button>
+  </div>
+  <div class="ajustes" id="ajustes"></div>
+  <div id="avisos"></div>
+  <div class="resumen">
+    <div><strong class="sm">Curva de maná (sin tierras)</strong><div class="curva" id="curva"></div></div>
+    <div><strong class="sm">Roles</strong><ul class="roles" id="roles"></ul></div>
+  </div>
+  <div id="cortos"></div>
+  <div id="excl"></div>
+  <div class="grupos" id="grupos"></div>
+  <details id="faltan"><summary>Cartas recomendadas que no tienes</summary><div class="tabla" style="max-height:420px"><table><thead><tr><th>Carta</th><th>Tipo</th><th class="num">Sinergia</th><th class="num">En decks</th><th class="num">USD</th></tr></thead><tbody id="faltanBody"></tbody></table></div></details>
+</section>
+</main>
+
+<script>
+{
+// ===== Lógica pura (sin DOM): puntajes y construcción del deck =====
+const AL = {
+  ciSub: (a, b) => [...a].every(c => b.includes(c)),
+  TEMAS: ["+1/+1 counter","token","artifact","equipment","aura","enchantment","sacrifice","graveyard","flying","treasure","clue","food","instant or sorcery","noncreature spell","attacks","lifelink","draw","discard","mill","landfall","proliferate","energy","flash","haste","tap","untap","copy","exile","dragon","elf","dwarf","hero","villain","ninja","mutant"],
+  temas(t){ t=(t||"").toLowerCase(); return AL.TEMAS.filter(x=>t.includes(x)); },
+  DEF: [
+    ["tokens","Tokens",/create[^.]*\btokens?\b|tokens? you control|populate/],
+    ["contadores","Contadores +1/+1",/\+1\/\+1 counter|proliferate/],
+    ["artefactos","Artefactos",/\bartifacts?\b/,/Artifact/],
+    ["equipos","Equipos",/\bequip|equipment|equipped/,/Equipment/],
+    ["encantamientos","Encantamientos",/\bauras?\b|enchanted|enchantments?\b/,/Enchantment/],
+    ["hechizos","Instantáneos y conjuros",/instant or sorcery|noncreature spell|whenever you cast|magecraft|prowess|copy (target|that) spell/,/Instant|Sorcery/],
+    ["sacrificio","Sacrificio",/sacrifice (a|an|another)|\bdies\b/],
+    ["cementerio","Cementerio",/graveyard|\bmill|flashback|unearth|\bescape\b/],
+    ["vida","Ganar vida",/gains? [^.]{0,12}life|lifelink|whenever you gain life/],
+    ["ataque","Ataque",/whenever [^.]* attacks|combat damage to a player|double strike|additional combat|\bhaste\b/],
+    ["volar","Voladores",/\bflying\b/],
+    ["tierras","Tierras",/landfall|whenever a land|additional land|land cards?/],
+    ["robo","Robar cartas",/whenever you draw|draw your second|cards in (your )?hand/],
+    ["tesoros","Tesoros",/treasure/],
+    ["pistas","Pistas",/\bclues?\b|investigate/],
+    ["comida","Comida",/\bfood\b/],
+    ["grandes","Criaturas grandes",/power \d or greater|greatest power|total power|\btrample\b/],
+    ["legendarios","Legendarios",/\blegendary\b|historic/],
+    ["etb","Entradas al campo",/when [^.]* enters|whenever [^.]* enters|exile [^.]* then return/]
+  ],
+  PLURAL: {Elf:"Elves",Dwarf:"Dwarves",Wolf:"Wolves",Mouse:"Mice",Fungus:"Fungi"},
+  GENERICOS: new Set(["Human","Soldier","Warrior","Wizard","Scout","Citizen","Advisor","Peasant"]),
+  limpio: t => (t||"").replace(/\([^)]*\)/g,""),
+  sinNombre(c){ // quita el nombre propio de la carta para que "Human Torch" no cuente como tribu Human
+    let t = AL.limpio(c.txt);
+    const caras = (c.n||"").split(" // ");
+    for (const f of caras) for (const x of [f, f.split(",")[0]]) if (x.length > 2) t = t.split(x).join("CARDNAME");
+    return t;
+  },
+  prep(data){
+    if (data._prep) return;
+    const tipos = new Set();
+    for (const [k,c] of Object.entries(data.coleccion)) {
+      c._txt = AL.sinNombre(c);
+      const low = c._txt.toLowerCase();
+      c._t = new Set(AL.DEF.filter(d => d[2].test(low) || (d[3] && d[3].test(c.t||""))).map(d=>d[0]));
+      if (/Creature/.test(c.t||"")) for (const s of c.sub||[]) tipos.add(s);
+    }
+    data._tipos = tipos; data._prep = true;
+  },
+  calza: (c, th) => th.tribu ? ((c.sub||[]).includes(th.tribu) || new RegExp("\\b"+th.tribu+"s?\\b").test(c._txt||"") || (AL.PLURAL[th.tribu] && (c._txt||"").includes(AL.PLURAL[th.tribu]))) : c._t.has(th.id),
+  temasCmd(data, cmd){
+    AL.prep(data);
+    const c = data.coleccion[cmd.k] || {}, txt = c._txt || "", low = txt.toLowerCase();
+    const ths = AL.DEF.filter(d=>d[2].test(low)).map(d=>({id:d[0], t:d[1], w:2}));
+    const vistos = new Set();
+    for (const s of c.sub||[]) { if (vistos.has(s)) continue; vistos.add(s);
+      const nombrado = new RegExp("\\b"+s+"s?\\b").test(txt) || (AL.PLURAL[s] && txt.includes(AL.PLURAL[s]));
+      ths.push({id:"tribu:"+s, t:s, tribu:s, w: nombrado ? 3 : AL.GENERICOS.has(s) ? 0.5 : 1}); }
+    for (const s of data._tipos) { if (vistos.has(s)) continue;
+      if (new RegExp("\\b"+s+"s?\\b").test(txt) || (AL.PLURAL[s] && txt.includes(AL.PLURAL[s]))) { vistos.add(s); ths.push({id:"tribu:"+s, t:s, tribu:s, w:3}); } }
+    for (const th of ths) th.n = 0;
+    for (const [k,x] of Object.entries(data.coleccion)) {
+      if (x.q<=0 || !x.leg || x.basica || k===cmd.k || (x.r||[]).includes("tierra") || !AL.ciSub(x.ci, cmd.ci)) continue;
+      for (const th of ths) if (AL.calza(x, th)) th.n++;
+    }
+    return ths.filter(th=>th.n>0).sort((a,b)=>b.w*Math.min(b.n,20)-a.w*Math.min(a.n,20));
+  },
+  puntajePropio(card, ths){
+    let p = 0, hits = 0;
+    ths.forEach((th,i) => { if (AL.calza(card, th)) { hits++; p += th.w * (i<4 ? 7 : 3) * (th.n<3 ? 0.5 : 1); } });
+    if (hits >= 2) p += 4;
+    if (!hits && !card.r.length) p -= 6;
+    return p;
+  },
+  MLD: /destroy all (nonbasic )?lands|(each player|each opponent|target player|target opponent) sacrifices [^.]*\blands\b|lands (your opponents control |that player controls )?(don'?t|doesn'?t) untap|exile all lands|return all lands/,
+  restringida(c, b){
+    const t = AL.limpio(c.txt).toLowerCase();
+    if (b <= 3 && AL.MLD.test(t)) return "destrucción masiva de tierras";
+    if (b <= 2 && /extra turn/.test(t)) return "turnos extra";
+    return null;
+  },
+  bracketDeck(res){
+    const cs = [...res.deck, ...res.tierras];
+    const gc = cs.filter(c=>c.gc), mld = cs.filter(c=>AL.restringida(c,3)==="destrucción masiva de tierras"),
+          et = cs.filter(c=>/extra turn/.test(AL.limpio(c.txt).toLowerCase()));
+    const m = [];
+    if (gc.length) m.push(`${gc.length} Game Changer${gc.length>1?"s":""}`);
+    if (mld.length) m.push("destrucción masiva de tierras");
+    if (et.length) m.push(`${et.length} carta${et.length>1?"s":""} de turnos extra`);
+    const b = (gc.length>3 || mld.length || et.length>1) ? 4 : (gc.length || et.length) ? 3 : 2;
+    return { b, motivos: m, nombres: [...gc, ...mld, ...et].map(c=>c.n) };
+  },
+  recMap(cmd){ const m=new Map(); for(const [k,s,i,c] of cmd.recs||[]) m.set(k,{s,i,c}); return m; },
+  puntaje(card, cmd, ctx){
+    const r = ctx.recs.get(card.k);
+    let p;
+    if (ctx.modo === "propio") p = AL.puntajePropio(card, ctx.ths);
+    else if (r) p = 20 + Math.max(r.s,0)*120 + r.i*60;
+    else {
+      p = 0;
+      for (const s of card.sub||[]) if (ctx.subs.has(s)) p += 8;
+      const tt = AL.temas(card.txt);
+      for (const x of tt) if (ctx.temas.has(x)) p += 5;
+      if (ctx.sinEdhrec) p += 4;
+    }
+    if (card.r.includes("ramp") && card.cmc <= 2) p += 6;
+    if (card.r.length && !card.r.includes("tierra")) p += 3;
+    if (card.cmc >= 6) p -= (card.cmc - 5) * 5;
+    return p;
+  },
+  ctx(data, cmd, modo){
+    AL.prep(data);
+    const c = data.coleccion[cmd.k] || {};
+    const propio = modo === "propio";
+    return { modo, recs: propio ? new Map() : AL.recMap(cmd), ths: propio ? AL.temasCmd(data, cmd) : [],
+             subs: new Set(c.sub||[]), temas: new Set(AL.temas(c.txt)), sinEdhrec: !cmd.edhrec };
+  },
+  rankingPropio(data){
+    AL.prep(data);
+    return data.comandantes.map(cmd => {
+      const ths = AL.temasCmd(data, cmd);
+      const rol = {ramp:0, robo:0, remocion:0}; let pool = 0;
+      for (const c of Object.values(data.coleccion)) {
+        if (c.q<=0 || !c.leg || c.basica || c.r.includes("tierra") || !AL.ciSub(c.ci, cmd.ci)) continue;
+        pool++; for (const r of c.r) if (r in rol) rol[r]++;
+      }
+      const encaje = ths.slice(0,3).reduce((a,th)=>a + th.w*Math.min(th.n,20), 0)
+        + Math.min(rol.ramp,10) + Math.min(rol.robo,10) + Math.min(rol.remocion,8) + Math.min(pool,80)*0.1
+        + ths.slice(0,3).reduce((a,th)=>a + th.w*Math.sqrt(th.n), 0) * 0.5;
+      return { cmd, temas: ths.slice(0,3), encaje, pool, rol };
+    }).sort((a,b)=>b.encaje-a.encaje);
+  },
+  ranking(data){
+    const col = data.coleccion;
+    return data.comandantes.map(cmd => {
+      const recs = (cmd.recs||[]).slice().sort((a,b)=>b[2]-a[2]);
+      const top = recs.slice(0, 80);
+      let tengo = 0, encaje = 0;
+      for (const [k,s,i] of recs) { const c = col[k]; if (c && c.q>0 && !c.basica) { encaje += Math.max(s,0)*2 + i; } }
+      for (const [k] of top) { const c = col[k]; if (c && c.q>0 && !c.basica) tengo++; }
+      let pool = 0; for (const c of Object.values(col)) if (c.q>0 && c.leg && !c.basica && AL.ciSub(c.ci, cmd.ci)) pool++;
+      return { cmd, tengo, total: top.length, encaje: cmd.edhrec ? encaje : pool*0.05, pool };
+    }).sort((a,b)=>b.encaje-a.encaje);
+  },
+  construir(data, cmd, o){
+    const ctx = AL.ctx(data, cmd, o.modo);
+    const ex = o.excluidas || new Set();
+    const pool = [], fueraBracket = [];
+    for (const [k,c] of Object.entries(data.coleccion)) {
+      if (c.q<=0 || !c.leg || c.basica || k===cmd.k || ex.has(k) || !AL.ciSub(c.ci, cmd.ci)) continue;
+      const motivo = AL.restringida(c, o.bracket);
+      if (motivo) { fueraBracket.push({n:c.n, motivo}); continue; }
+      pool.push({...c, k, p: AL.puntaje({...c,k}, cmd, ctx)});
+    }
+    pool.sort((a,b)=>b.p-a.p);
+    const tierrasPool = pool.filter(c=>c.r.includes("tierra"));
+    const hechizos = pool.filter(c=>!c.r.includes("tierra"));
+    const deck = [], usado = new Set(), cuenta = {ramp:0,robo:0,remocion:0,wipe:0};
+    let gc = 0;
+    const gcMax = o.bracket <= 2 ? 0 : o.bracket === 3 ? 3 : 99;
+    const objetivoNoTierras = 99 - o.tierras;
+    const meter = c => { deck.push(c); usado.add(c.k); if (c.gc) gc++; for (const r of c.r) if (r in cuenta) cuenta[r]++; };
+    const ok = c => !usado.has(c.k) && (!c.gc || gc < gcMax);
+    for (const [rol, meta] of [["wipe",o.wipe],["remocion",o.remocion],["ramp",o.ramp],["robo",o.robo]]) {
+      for (const c of hechizos) {
+        if (cuenta[rol] >= meta || deck.length >= objetivoNoTierras) break;
+        if (c.r.includes(rol) && ok(c)) meter(c);
+      }
+    }
+    const caros = () => deck.filter(c=>c.cmc>=6).length;
+    for (const c of hechizos) {
+      if (deck.length >= objetivoNoTierras) break;
+      if (!ok(c)) continue;
+      if (c.r.includes("wipe") && cuenta.wipe >= o.wipe + 1) continue;
+      if (c.cmc >= 6 && caros() >= 6) continue;
+      meter(c);
+    }
+    // tierras no básicas que producen colores del comandante
+    const ci = cmd.ci || "";
+    const tierras = [];
+    for (const c of tierrasPool) {
+      if (tierras.length >= o.tierras) break;
+      const pm = (c.pm||[]).filter(x=>x!=="C");
+      const util = ctx.recs.has(c.k) || ctx.ths.some(th=>AL.calza(c,th)) || (ci.length>1 && pm.filter(x=>ci.includes(x)).length>=2) || /any color|commander's color identity/i.test(c.txt||"");
+      const fueraDeColor = pm.length && !pm.some(x=>ci.includes(x));
+      if (!util || fueraDeColor) continue;
+      if (c.gc && gc >= gcMax) continue;
+      tierras.push(c); usado.add(c.k); if (c.gc) gc++;
+    }
+    // básicas repartidas según los símbolos de maná
+    const faltan = 99 - deck.length - tierras.length;
+    const pips = {}; for (const x of ci) pips[x]=0;
+    for (const c of deck) for (const m of (c.mc||"").matchAll(/\{([WUBRG])(?:\/[WUBRGP])?\}/g)) if (m[1] in pips) pips[m[1]]++;
+    const tot = Object.values(pips).reduce((a,b)=>a+b,0);
+    const BAS = {W:"Plains",U:"Island",B:"Swamp",R:"Mountain",G:"Forest"};
+    const basicas = [];
+    if (faltan > 0) {
+      if (!ci.length) basicas.push({n:"Wastes",q:faltan,color:"C"});
+      else {
+        let asignadas = 0; const cols = [...ci];
+        cols.forEach((x,i)=>{ const n = i===cols.length-1 ? faltan-asignadas : Math.round(faltan*(tot? pips[x]/tot : 1/cols.length)); asignadas += n; if(n>0) basicas.push({n:BAS[x],q:n,color:x}); });
+      }
+      for (const b of basicas) { const c = data.coleccion[b.n.toLowerCase()]; b.tengo = c ? c.q : 0; }
+    }
+    // recomendadas que no tienes
+    const faltantes = [];
+    for (const [k,s,i] of cmd.recs||[]) {
+      const c = data.coleccion[k]; if (c && c.q>0) continue;
+      const e = data.extra[k] || c; if (!e || !e.leg || !AL.ciSub(e.ci, ci)) continue;
+      faltantes.push({...e, k, s, i});
+    }
+    faltantes.sort((a,b)=>(Math.max(b.s,0)*2+b.i)-(Math.max(a.s,0)*2+a.i));
+    if (gcMax < 99) for (const c of pool) if (c.gc && !usado.has(c.k)) fueraBracket.push({n:c.n, motivo:"Game Changer"});
+    // cuotas que no se cumplieron: por qué y qué comprar
+    const cortos = [];
+    for (const rol of ["ramp","robo","remocion","wipe"]) {
+      const meta = o[rol]; if (cuenta[rol] >= meta) continue;
+      const enPool = hechizos.filter(c=>c.r.includes(rol)).length;
+      const sug = [];
+      for (const [k,s,i] of cmd.recs||[]) {
+        const c = data.coleccion[k]; if (c && c.q>0) continue;
+        const e = data.extra[k] || c;
+        if (!e || !e.leg || !(e.r||[]).includes(rol) || !AL.ciSub(e.ci, ci)) continue;
+        if (AL.restringida(e, o.bracket) || (e.gc && gcMax === 0)) continue;
+        sug.push({...e, k, s, i});
+      }
+      sug.sort((a,b)=>(Math.max(b.s,0)*2+b.i)-(Math.max(a.s,0)*2+a.i));
+      cortos.push({rol, meta, tiene: cuenta[rol], enPool, sug: sug.slice(0,6)});
+    }
+    return { deck, tierras, basicas, cuenta, gc, gcMax, fueraBracket, cortos, ths: ctx.ths, faltantes: ctx.modo === "propio" ? [] : faltantes.slice(0,60), poolHechizos: hechizos.length };
+  },
+  texto(cmd, res){
+    const L = ["1 "+cmd.n];
+    for (const c of [...res.deck, ...res.tierras]) L.push("1 "+c.n);
+    for (const b of res.basicas) L.push(b.q+" "+b.n);
+    return L.join("\n");
+  }
+};
+globalThis.AL = AL;
+}
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pips = ci => (ci||"C").split("").map(c=>`<span class="pip" style="background:var(--${c})" title="${c}"></span>`).join("");
+const LS = "magicwizard.v1";
+let DATA = null, RANK = [], SEL = null;
+const OPC = {tierras:36, ramp:10, robo:10, remocion:8, wipe:3, bracket:3, modo:"popular"};
+const AYUDA = {popular:"Ordena por cuántas de las cartas más jugadas en EDHREC tienes. El deck usa solo tus cartas, priorizando las populares.",
+  propio:"Ignora lo que juega la comunidad. Detecta los temas de cada comandante y arma el deck por sinergia con lo que tienes."};
+const EXCL = {};
+const guardar = (k,v) => { try { localStorage.setItem(k, v); } catch(e) {} };
+const leer = k => { try { return localStorage.getItem(k); } catch(e) { return null; } };
+
+function cargar(texto, nombre){
+  let d;
+  try { d = JSON.parse(texto); } catch(e) { $("estado").textContent = "Ese archivo no es un JSON válido."; return; }
+  if (!d || !d.coleccion || !d.comandantes) { $("estado").textContent = "El JSON no tiene el formato de mtg_pipeline.py."; return; }
+  DATA = d; calcularRanking();
+  const cartas = Object.values(d.coleccion).reduce((a,c)=>a+(c.total||0),0);
+  $("estado").textContent = `${nombre || d.fuente}: ${cartas} cartas, ${d.comandantes.length} comandantes, generado ${d.generado}`;
+  $("vacioRank").hidden = true;
+  pintarRanking();
+  const prev = leer(LS+".sel");
+  const r = RANK.find(x=>x.cmd.k===prev) || RANK[0];
+  if (r) elegir(r.cmd.k);
+}
+
+const exDe = k => EXCL[k] || (EXCL[k] = new Set(JSON.parse(leer(LS+".ex."+k) || "[]")));
+const faltaBas = res => res.basicas.filter(b=>b.tengo<b.q).map(b=>({n:b.n, falta:b.q-b.tengo, q:b.q, tengo:b.tengo}));
+const bmaxDe = cmd => AL.bracketDeck(AL.construir(DATA, cmd, {...OPC, bracket:4, excluidas: exDe(cmd.k)}));
+function calcularRanking(){
+  RANK = OPC.modo === "propio" ? AL.rankingPropio(DATA) : AL.ranking(DATA);
+  for (const r of RANK) {
+    const res = AL.construir(DATA, r.cmd, {...OPC, excluidas: exDe(r.cmd.k)});
+    r.bmax = AL.bracketDeck(AL.construir(DATA, r.cmd, {...OPC, bracket:4, excluidas: exDe(r.cmd.k)}));
+    r.fb = faltaBas(res);
+  }
+}
+function pintarModo(){
+  for (const b of document.querySelectorAll(".modo button")) b.setAttribute("aria-pressed", b.dataset.modo === OPC.modo);
+  $("ayudaModo").textContent = AYUDA[OPC.modo];
+  $("thCol").textContent = OPC.modo === "propio" ? "Temas que respalda tu colección" : "Recomendadas que tienes";
+}
+function pintarRanking(){
+  const q = $("buscar").value.trim().toLowerCase(), fc = $("fcolor").value, fbr = +$("fbracket").value, sb = $("fbas").checked;
+  const max = Math.max(1, ...RANK.map(r=>r.encaje));
+  $("ranking").innerHTML = RANK.filter(r => (!q || r.cmd.n.toLowerCase().includes(q)) && (!fc || r.cmd.ci.includes(fc)) && (!fbr || r.bmax.b === fbr) && (!sb || !r.fb.length)).map(r => `
+    <tr tabindex="0" data-k="${esc(r.cmd.k)}" class="${SEL && SEL.k===r.cmd.k ? "sel" : ""}">
+      <td>${pips(r.cmd.ci)} ${esc(r.cmd.n)} <span class="tag b${r.bmax.b}" title="${r.bmax.motivos.length ? esc(r.bmax.motivos.join(", ")) : "Sin Game Changers, destrucción masiva de tierras ni turnos extra"}">B${r.bmax.b}</span>${r.fb.length ? ` <span class="tag falta" title="${esc(r.fb.map(b=>`Necesita ${b.q} ${b.n}, tienes ${b.tengo}`).join(". "))}">faltan ${r.fb.reduce((a,b)=>a+b.falta,0)} básicas</span>` : ""}${r.cmd.edhrec || OPC.modo === "propio" ? "" : ' <span class="tag">sin EDHREC</span>'}</td>
+      <td class="num${OPC.modo === "propio" ? " tc" : ""}">${OPC.modo === "propio" ? (r.temas.map(t=>`<div>${esc(t.t)} <b>${t.n}</b></div>`).join("") || `${r.pool} en color`) : r.cmd.edhrec ? `${r.tengo} / ${r.total}` : `${r.pool} en color`}</td>
+      <td class="num">${Math.round(r.encaje/max*100)}<div class="bar"><i style="width:${r.encaje/max*100}%"></i></div></td>
+    </tr>`).join("") || `<tr><td colspan="3" class="mut">Ningún comandante coincide.</td></tr>`;
+}
+
+function elegir(k){
+  SEL = DATA.comandantes.find(c=>c.k===k); if (!SEL) return;
+  guardar(LS+".sel", k);
+  exDe(k);
+  $("panelDeck").hidden = false;
+  pintarRanking(); pintarAjustes(); construir();
+}
+
+function pintarAjustes(){
+  const sl = (id, txt, min, max) => `<label>${txt}: <b id="v-${id}">${OPC[id]}</b><input type="range" id="o-${id}" min="${min}" max="${max}" value="${OPC[id]}"></label>`;
+  $("ajustes").innerHTML = sl("tierras","Tierras",30,42) + sl("ramp","Ramp",4,16) + sl("robo","Robo",4,16) + sl("remocion","Remoción",3,14) + sl("wipe","Wipes",0,6) +
+    `<label>Bracket<select id="o-bracket">${[[2,"1 y 2: sin Game Changers"],[3,"3: hasta 3 Game Changers"],[4,"4 y 5: sin límite"]].map(([v,t])=>`<option value="${v}" ${OPC.bracket==v?"selected":""}>${t}</option>`).join("")}</select></label>`;
+}
+
+let RES = null;
+function construir(){
+  RES = AL.construir(DATA, SEL, {...OPC, excluidas: EXCL[SEL.k]});
+  const total = 1 + RES.deck.length + RES.tierras.length + RES.basicas.reduce((a,b)=>a+b.q,0);
+  $("h-deck").innerHTML = `${pips(SEL.ci)} ${esc(SEL.n)}`;
+  let comp = "";
+  if (OPC.modo === "propio" && SEL.edhrec) {
+    const pop = AL.construir(DATA, SEL, {...OPC, modo:"popular", excluidas: EXCL[SEL.k]});
+    const a = new Set([...pop.deck, ...pop.tierras].map(c=>c.k));
+    const igual = [...RES.deck, ...RES.tierras].filter(c=>a.has(c.k)).length;
+    comp = ` · comparte ${igual} cartas no básicas con la versión popular`;
+  }
+  $("temasDeck").innerHTML = OPC.modo === "propio" ? (RES.ths.slice(0,5).map(t=>`<span>${esc(t.t)}: ${t.n} cartas tuyas</span>`).join("") || "<span>Sin temas claros: se arma por roles y curva</span>") : "";
+  $("subDeck").textContent = `${total} cartas · ${RES.deck.length} hechizos · ${RES.tierras.length + RES.basicas.reduce((a,b)=>a+b.q,0)} tierras · Game Changers: ${RES.gc}` + (OPC.modo === "propio" ? " · solo mi colección" : SEL.edhrec ? ` · ${SEL.decks.toLocaleString("es-CO")} decks en EDHREC` : " · sin datos de EDHREC, puntaje por tema") + comp;
+  const av = [];
+  const objetivo = 99 - OPC.tierras;
+  if (RES.deck.length < objetivo) av.push(`Solo tienes ${RES.deck.length} hechizos en estos colores; el resto se completó con básicas. Mira las cartas recomendadas que no tienes.`);
+  const fbs = faltaBas(RES);
+  if (fbs.length) av.push(`No tienes suficientes tierras básicas: te faltan ${fbs.map(b=>`${b.falta} ${b.n} (necesitas ${b.q}, tienes ${b.tengo})`).join(", ")}.` +
+    (!(SEL.ci||"").length ? " Un comandante incoloro solo puede usar Wastes como básicas." : " Puedes conseguirlas o bajar la cuota de tierras."));
+  const rr2 = RANK.find(r=>r.cmd.k===SEL.k); if (rr2 && JSON.stringify(rr2.fb) !== JSON.stringify(fbs)) { rr2.fb = fbs; pintarRanking(); }
+  const NB = {2:"Brackets 1 y 2", 3:"Bracket 3", 4:"Brackets 4 y 5"}[OPC.bracket];
+  const reglas = {2:"sin Game Changers, sin destrucción masiva de tierras y sin turnos extra", 3:"hasta 3 Game Changers y sin destrucción masiva de tierras", 4:"sin restricciones"}[OPC.bracket];
+  const fb = RES.fueraBracket;
+  const bm = bmaxDe(SEL);
+  const rr = RANK.find(r=>r.cmd.k===SEL.k); if (rr && rr.bmax.b !== bm.b) { rr.bmax = bm; pintarRanking(); }
+  const NBM = {2:"bracket 2", 3:"bracket 3", 4:"bracket 4 o 5"}[bm.b];
+  const maxTxt = `<div class="info"><strong>Con tus cartas este comandante llega hasta ${NBM}.</strong> ` +
+    (bm.motivos.length ? `Lo sube: ${bm.motivos.join(", ")} (${bm.nombres.map(esc).join(", ")}).` : "No tienes en sus colores Game Changers, destrucción masiva de tierras ni turnos extra.") +
+    (OPC.bracket > bm.b ? " Elegir un bracket más alto no cambia el deck." : "") + "</div>";
+  const info = maxTxt + `<div class="info"><strong>${NB}</strong>: ${reglas}. ` + (OPC.bracket >= 4 ? "Todo tu pool está disponible." :
+    fb.length ? `Quedaron por fuera: ${fb.map(x=>`${esc(x.n)} (${x.motivo})`).join(", ")}.` : "No quedó ninguna carta por fuera.") + "</div>";
+  $("avisos").innerHTML = info + av.map(a=>`<div class="aviso">${esc(a)}</div>`).join("");
+  // curva
+  const cur = Array(8).fill(0); for (const c of RES.deck) cur[Math.min(7, Math.floor(c.cmc))]++;
+  const mx = Math.max(1,...cur);
+  $("curva").innerHTML = cur.map((n,i)=>`<div><em>${n}</em><span class="b" style="height:${n/mx*100}%"></span>${i===7?"7+":i}</div>`).join("");
+  const R = [["ramp","Ramp"],["robo","Robo"],["remocion","Remoción"],["wipe","Wipes"]];
+  $("roles").innerHTML = R.map(([k,t])=>`<li><span>${t}</span><span class="${RES.cuenta[k]<OPC[k]?"bajo":""}">${RES.cuenta[k]} / ${OPC[k]}</span></li>`).join("") +
+    `<li><span>Tierras</span><span>${RES.tierras.length + RES.basicas.reduce((a,b)=>a+b.q,0)} / ${OPC.tierras}</span></li>`;
+  // cuotas sin cumplir
+  const NR = {ramp:"ramp", robo:"robo", remocion:"remoción", wipe:"wipes"};
+  const colTxt = (SEL.ci||"").length ? `en ${{W:"blanco",U:"azul",B:"negro",R:"rojo",G:"verde"}[SEL.ci] || "estos colores"}` : "incoloras";
+  $("cortos").innerHTML = RES.cortos.length ? `<div class="cortos"><h3>Cuotas sin cumplir</h3>` + RES.cortos.map(x => {
+    const por = x.enPool === 0 ? `No tienes cartas de ${NR[x.rol]} ${colTxt}${(SEL.ci||"").length===1?"":" para este comandante"}.`
+      : x.enPool < x.meta ? `Solo tienes ${x.enPool} carta${x.enPool>1?"s":""} de ${NR[x.rol]} que sirven aquí.`
+      : `Tienes ${x.enPool}, pero no cupieron con las demás cuotas. Sube los cupos o baja las tierras.`;
+    const sug = x.sug.length ? `<p class="mut sm">Recomendadas por EDHREC para este comandante:</p><ul>${x.sug.map(c=>`<li><span>${pips(c.ci)} ${esc(c.n)}</span><span>${c.usd!=null?"$"+c.usd.toFixed(2):"–"}</span></li>`).join("")}</ul>`
+      : `<p class="mut sm">${SEL.edhrec ? "EDHREC no recomienda cartas de este rol que te falten." : "Sin datos de EDHREC para sugerir compras."}</p>`;
+    return `<div class="corto"><p><strong>${NR[x.rol][0].toUpperCase()+NR[x.rol].slice(1)}: ${x.tiene} de ${x.meta}.</strong> ${por}</p>${sug}</div>`;
+  }).join("") + `</div>` : "";
+  // excluidas
+  const ex = [...EXCL[SEL.k]];
+  $("excl").innerHTML = ex.length ? `<strong class="sm">Excluidas de este deck (toca para devolver)</strong><div class="chips">${ex.map(k=>`<button data-in="${esc(k)}">${esc((DATA.coleccion[k]||{}).n||k)} ↺</button>`).join("")}</div>` : "";
+  // grupos
+  const G = [["Ramp",c=>c.r.includes("ramp")],["Robo",c=>c.r.includes("robo")],["Remoción",c=>c.r.includes("remocion")],["Wipes",c=>c.r.includes("wipe")],["Criaturas",c=>/creature/i.test(c.t)],["Otros",()=>true]];
+  const usados = new Set(), grupos = G.map(([t,f])=>({t, cs: RES.deck.filter(c=>!usados.has(c.k) && f(c) && usados.add(c.k))}));
+  grupos.push({t:"Tierras", cs: RES.tierras});
+  const recs = AL.recMap(SEL);
+  const temaDe = c => { const th = RES.ths.find(t=>AL.calza(c,t)); return th ? `<span class="tag" title="Tema">${esc(th.t)}</span>` : ""; };
+  const li = c => { const r = OPC.modo === "propio" ? null : recs.get(c.k); return `<li><span class="nm">${esc(c.n)}</span>${c.gc?'<span class="tag gc">GC</span>':""}${OPC.modo === "propio" ? temaDe(c) : r?`<span class="tag" title="Inclusión en EDHREC">${Math.round(r.i*100)}%</span>`:""}<span class="mut sm">${c.cmc||""}</span><button data-out="${esc(c.k)}" aria-label="Quitar ${esc(c.n)}" title="Quitar y reemplazar">×</button></li>`; };
+  $("grupos").innerHTML = `<div class="grupo"><h3>Comandante</h3><ul><li><span class="nm">${esc(SEL.n)}</span></li></ul></div>` +
+    grupos.filter(g=>g.cs.length).map(g=>`<div class="grupo"><h3>${g.t} (${g.cs.length})</h3><ul>${g.cs.map(li).join("")}</ul></div>`).join("") +
+    (RES.basicas.length ? `<div class="grupo"><h3>Básicas</h3><ul>${RES.basicas.map(b=>`<li><span class="nm">${b.q} ${b.n}</span><span class="mut sm">tienes ${b.tengo}</span></li>`).join("")}</ul></div>` : "");
+  $("faltan").hidden = OPC.modo === "propio";
+  $("faltanBody").innerHTML = RES.faltantes.map(c=>`<tr><td>${pips(c.ci)} ${esc(c.n)}</td><td class="mut">${esc((c.t||"").split("—")[0])}</td><td class="num">${c.s.toFixed(2)}</td><td class="num">${Math.round(c.i*100)}%</td><td class="num">${c.usd!=null?"$"+c.usd.toFixed(2):"–"}</td></tr>`).join("") || `<tr><td colspan="5" class="mut">Sin datos de EDHREC para este comandante.</td></tr>`;
+}
+
+$("archivo").addEventListener("change", e => { const f = e.target.files[0]; if (f) f.text().then(t => { cargar(t, f.name); guardar(LS+".data", t); }); });
+const drop = $("drop");
+["dragenter","dragover"].forEach(ev=>drop.addEventListener(ev, e=>{e.preventDefault(); drop.classList.add("on");}));
+["dragleave","drop"].forEach(ev=>drop.addEventListener(ev, e=>{e.preventDefault(); drop.classList.remove("on");}));
+drop.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (f) f.text().then(t => { cargar(t, f.name); guardar(LS+".data", t); }); });
+$("buscar").addEventListener("input", pintarRanking);
+document.querySelector(".modo").addEventListener("click", e => {
+  const b = e.target.closest("button[data-modo]"); if (!b || b.dataset.modo === OPC.modo) return;
+  OPC.modo = b.dataset.modo; guardar(LS+".opc", JSON.stringify(OPC)); pintarModo();
+  if (!DATA) return;
+  calcularRanking(); pintarRanking(); if (SEL) construir();
+});
+$("fcolor").addEventListener("change", pintarRanking);
+$("fbracket").addEventListener("change", pintarRanking);
+$("fbas").addEventListener("change", pintarRanking);
+$("ranking").addEventListener("click", e => { const tr = e.target.closest("tr[data-k]"); if (tr) elegir(tr.dataset.k); });
+$("ranking").addEventListener("keydown", e => { const tr = e.target.closest("tr[data-k]"); if (tr && (e.key==="Enter"||e.key===" ")) { e.preventDefault(); elegir(tr.dataset.k); } });
+$("ajustes").addEventListener("input", e => { const id = e.target.id.replace("o-",""); if (!(id in OPC)) return; OPC[id] = +e.target.value; const v = $("v-"+id); if (v) v.textContent = OPC[id]; guardar(LS+".opc", JSON.stringify(OPC)); construir();
+  if (id === "tierras") { clearTimeout(window._rt); window._rt = setTimeout(()=>{ calcularRanking(); pintarRanking(); }, 300); } });
+const toggle = (k, add) => { const s = EXCL[SEL.k]; add ? s.add(k) : s.delete(k); guardar(LS+".ex."+SEL.k, JSON.stringify([...s])); construir(); };
+$("grupos").addEventListener("click", e => { const b = e.target.closest("button[data-out]"); if (b) toggle(b.dataset.out, true); });
+$("excl").addEventListener("click", e => { const b = e.target.closest("button[data-in]"); if (b) toggle(b.dataset.in, false); });
+$("copiar").addEventListener("click", async () => {
+  const b = $("copiar"), txt = AL.texto(SEL, RES);
+  try { await navigator.clipboard.writeText(txt); b.textContent = "Copiada ✓"; }
+  catch(e) { const ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); b.textContent = "Copiada ✓"; } catch(_) { b.textContent = "No se pudo copiar"; } ta.remove(); }
+  setTimeout(()=>{ b.textContent = "Copiar lista para Moxfield"; }, 2000);
+});
+try { Object.assign(OPC, JSON.parse(leer(LS+".opc") || "{}")); } catch(e) {}
+pintarModo();
+const prev = leer(LS+".data"); if (prev) cargar(prev);
+}
+</script>
+</body>
+</html>
