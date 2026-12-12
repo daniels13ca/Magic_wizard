@@ -2,7 +2,7 @@
 
 Ideas para los próximos días, ordenadas por prioridad. Cada ítem tiene un esfuerzo estimado (S: unas horas, M: un día, L: varios días).
 
-## Estado actual (v0.3)
+## Estado actual (v0.4)
 
 - Pipeline en Python: colección de Moxfield + Scryfall + EDHREC → `datos_mtg.json`
 - Roles desde Scryfall Tagger, con detección por texto como respaldo
@@ -12,6 +12,8 @@ Ideas para los próximos días, ordenadas por prioridad. Cada ítem tiene un esf
 - Colecciones de Moxfield, Archidekt, ManaBox, Deckbox, TCGplayer, Dragon Shield, CSV genérico y texto (varios archivos)
 - Combos de Commander Spellbook y regla de combos de 2 cartas en brackets 1 y 2
 - Básicas de sobra, exportación en 4 formatos, exportar e importar decks guardados
+- Motor separado en `motor.js`, 33 pruebas automáticas (`make test`) con colecciones sintéticas
+- Ranking progresivo para colecciones grandes y nombres en otros idiomas resueltos por impresión
 - Constructor en HTML con dos modos: populares (EDHREC) y solo mi colección (temas detectados)
 - Cuotas de roles, brackets con reglas oficiales, bracket máximo por comandante
 - Avisos de tierras básicas faltantes y diagnóstico de cuotas sin cumplir con sugerencias de compra
@@ -33,9 +35,9 @@ Magic Wizard tiene que servirle a cualquier jugador con cualquier colección, no
 | G4 | ✅ **Exportación solo para Moxfield** | Copiar la lista en el formato de Archidekt, MTGO/Arena y texto plano | S |
 | G5 | **Solo en español** | Interfaz en español e inglés, con el idioma del navegador por defecto. Los textos están hoy mezclados con el código: moverlos a un diccionario | M |
 | G6 | ✅ **Los decks guardados viven en un navegador** | Exportar e importar decks guardados como archivo, para no depender del navegador ni del equipo | S |
-| G7 | **Datos de prueba atados a una colección** | Las pruebas usan la colección del autor. Armar colecciones de prueba variadas: una pequeña de un solo color, una grande de varios colores, una sin básicas, una con cartas en otros idiomas, una con parejas de comandantes | M |
-| G8 | **Rendimiento con colecciones grandes** | Probado con unas 650 cartas distintas. Una colección de 5.000 o 10.000 cartas y 500 comandantes posibles puede volver lento el ranking. Medirlo y, si hace falta, calcular el ranking en un Web Worker | M |
-| G9 | **Cartas en otros idiomas** | Algunos exportadores dan el nombre impreso (por ejemplo, en español) y no el nombre en inglés. Resolver por nombre impreso o por set y número de coleccionista | M |
+| G7 | ✅ **Datos de prueba atados a una colección** | Las pruebas usan la colección del autor. Armar colecciones de prueba variadas: una pequeña de un solo color, una grande de varios colores, una sin básicas, una con cartas en otros idiomas, una con parejas de comandantes | M |
+| G8 | ✅ **Rendimiento con colecciones grandes** | Probado con unas 650 cartas distintas. Una colección de 5.000 o 10.000 cartas y 500 comandantes posibles puede volver lento el ranking. Medirlo y, si hace falta, calcular el ranking en un Web Worker | M |
+| G9 | ✅ **Cartas en otros idiomas** | Algunos exportadores dan el nombre impreso (por ejemplo, en español) y no el nombre en inglés. Resolver por nombre impreso o por set y número de coleccionista | M |
 
 ---
 
@@ -89,10 +91,11 @@ Lo que más mejora la calidad de los decks.
 
 ## Técnico
 
-- Separar la lógica del constructor (`AL`) en un archivo JS propio y escribir pruebas con Node.
+- ✅ Separar la lógica del constructor (`AL`) en un archivo JS propio y escribir pruebas con Node.
 - Versionar el formato de `datos_mtg.json` y validar la versión al cargarlo.
-- Un `Makefile` con `make datos` y `make app` para no recordar los comandos.
-- Una prueba de punta a punta con los datos simulados de `tests/` que se pueda correr antes de cada cambio.
+- ✅ Un `Makefile` con `make datos`, `make app` y `make test`.
+- ✅ Una prueba de punta a punta con los datos simulados de `tests/` que se pueda correr antes de cada cambio.
+- Nombres en otros idiomas sin set ni número: hoy quedan como no reconocidos. Se podrían buscar con la búsqueda de Scryfall por nombre impreso.
 - Detectar automáticamente cuando Scryfall o EDHREC cambien de formato y mostrar un mensaje claro, como pasó con el JSONL de Scryfall.
 
 ## Pendientes que salieron de v0.2

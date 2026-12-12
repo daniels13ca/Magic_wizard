@@ -1,8 +1,11 @@
-"""Datos simulados para probar sin red.
-Uso (desde la raíz del repo):
+"""Datos simulados para probar el script sin red: Scryfall, Tagger, EDHREC y Commander Spellbook.
+Genera en la carpeta actual una caché falsa (cache_mtg/) y una colección de prueba (coleccion_prueba.csv).
+
+Uso:
   mkdir -p /tmp/prueba && cd /tmp/prueba
-  python3 RUTA_REPO/tests/fixtures_simulados.py RUTA_REPO/data/Coleccion.csv
-  python3 RUTA_REPO/mtg_pipeline.py --coleccion RUTA_REPO/data/Coleccion.csv --sin-red
+  python3 RUTA_REPO/tests/fixtures_simulados.py            # colección sintética de unas 200 cartas
+  python3 RUTA_REPO/tests/fixtures_simulados.py tu.csv     # o a partir de un CSV de Moxfield
+  python3 RUTA_REPO/mtg_pipeline.py --coleccion coleccion_prueba.csv --sin-red
 """
 # Genera un oracle-cards.json y respuestas EDHREC simuladas con el formato real
 import csv, json, hashlib, os, random, sys
@@ -43,11 +46,20 @@ REAL = {
  "Gilded Lotus": ("Artifact","{5}",5,"","{T}: Add three mana of any one color.",[]),
  "Greater Good": ("Enchantment","{2}{G}{G}",4,"G","Sacrifice a creature: Draw cards equal to the sacrificed creature's power, then discard three cards.",[]),
 }
-rows = list(csv.DictReader(open(sys.argv[1], encoding="utf-8-sig")))
+COLUMNAS = ["Count", "Tradelist Count", "Name", "Edition", "Condition", "Language", "Foil", "Tags", "Last Modified",
+            "Collector Number", "Alter", "Proxy", "Purchase Price"]
+if len(sys.argv) > 1:
+    rows = list(csv.DictReader(open(sys.argv[1], encoding="utf-8-sig")))
+else:  # colección sintética: las cartas reales de REAL más cartas genéricas con comandantes
+    base = {c: "" for c in COLUMNAS}
+    genericas = [f"Carta Prueba {i}" for i in range(1, 151)] + [f"Heroina Prueba {i}, la Valiente" for i in range(1, 9)]
+    rows = [{**base, "Count": "30" if n in ("Forest", "Mountain", "Island", "Plains", "Swamp") else "1", "Name": n, "Edition": "tst"}
+            for n in [*[n for n in REAL if n not in EXTRA_COLECCION], *genericas]]
+    rows.append({**base, "Count": "2", "Name": "Beast", "Edition": "tblc"})  # token de Moxfield
 names = sorted({r["Name"] for r in rows if not es_token_moxfield(r["Edition"].lower())} | set(EXTRA_COLECCION))
 # CSV de prueba con las cartas extra
 with open("coleccion_prueba.csv", "w", newline="", encoding="utf-8") as f:
-    w = csv.DictWriter(f, fieldnames=rows[0].keys()); w.writeheader(); w.writerows(rows)
+    w = csv.DictWriter(f, fieldnames=list(rows[0].keys())); w.writeheader(); w.writerows(rows)
     for n in EXTRA_COLECCION: w.writerow({**rows[0], "Name": n, "Edition": "cmr", "Count": "1"})
 cards = []
 for n in names:
@@ -92,8 +104,7 @@ os.makedirs("cache_mtg/tagger", exist_ok=True)
 tags = {"ramp": ["sol ring", "arcane signet", "cultivate", "farseek", "rampant growth", "llanowar elves", "elvish mystic", "gilded lotus"],
         "draw": ["harmonize", "greater good"], "card-draw": [],
         "removal": ["beast within", "chaos warp", "swords to plowshares", "path to exile", "counterspell"],
-        "sweeper": ["blasphemous act", "cleansing nova"]}
-for t in ["spot-removal", "board-wipe", "boardwipe", "mass-removal"]: tags.setdefault(t, [])
+        "board-wipe": ["blasphemous act", "cleansing nova"]}
 for t, ns in tags.items(): json.dump(ns, open(f"cache_mtg/tagger/{t}.json", "w"))
 # Commander Spellbook simulado: misma firma que calcula el script (nombres de la colección ordenados)
 import hashlib

@@ -391,6 +391,11 @@ def es_token_moxfield(edicion):
 # Columnas reconocidas, en minúsculas. El primer nombre que aparezca gana.
 COLS_CANTIDAD = ["count", "quantity", "qty", "amount", "cantidad", "copies"]
 COLS_NOMBRE = ["name", "card name", "card_name", "card", "nombre", "simple name", "product name"]
+COLS_ID = ["scryfall id", "scryfall_id", "scryfallid"]
+COLS_SET = ["set code", "edition code", "set_code", "setcode", "edition", "set"]
+COLS_NUM = ["collector number", "card number", "collector_number", "card_number", "number", "no."]
+# Identificadores de impresión por nombre (Scryfall ID o set + número), para resolver nombres en otro idioma
+IDS = {}
 SECCIONES = {"commander", "commanders", "deck", "main", "mainboard", "sideboard", "maybeboard",
              "companion", "considering", "tokens", "lands", "creatures", "spells"}
 
@@ -433,7 +438,10 @@ def leer_texto(ruta):
                 continue
             m = re.match(r"^(\d+)\s*[xX]?\s+(.+)$", linea)
             n, nombre = (int(m.group(1)), m.group(2)) if m else (1, linea)
+            sn = re.search(r"\(([A-Za-z0-9]{2,6})\)\s+([\w★-]+)", nombre)
             nombre = limpiar_nombre(nombre)
+            if sn and nombre and nombre not in IDS:
+                IDS[nombre] = {"set": sn.group(1).lower(), "collector_number": sn.group(2)}
             if nombre:
                 cartas[nombre] = cartas.get(nombre, 0) + n
     return cartas
@@ -454,6 +462,9 @@ def leer_coleccion(ruta):
     if not col_nombre:
         return leer_texto(ruta), "texto"
     col_cant = next((c for c in COLS_CANTIDAD if c in cols), None)
+    col_id = next((c for c in COLS_ID if c in cols), None)
+    col_set = next((c for c in COLS_SET if c in cols), None)
+    col_num = next((c for c in COLS_NUM if c in cols), None)
     formato = formato_csv(cols)
     filas = {}
     with open(ruta, encoding="utf-8-sig", newline="") as f:
@@ -472,7 +483,55 @@ def leer_coleccion(ruta):
                 n = 1
             if n > 0:
                 filas[nombre] = filas.get(nombre, 0) + n
+                if nombre not in IDS:
+                    sid, cod, num = [(row.get(c) or "").strip() if c else "" for c in (col_id, col_set, col_num)]
+                    if re.fullmatch(r"[0-9a-f-]{36}", sid.lower()):
+                        IDS[nombre] = {"id": sid.lower()}
+                    elif re.fullmatch(r"[A-Za-z0-9]{2,6}", cod) and num:
+                        IDS[nombre] = {"set": cod.lower(), "collector_number": num}
     return filas, formato
+
+
+def _clave_id(ident):
+    return ident.get("id") or f'{ident["set"]}/{str(ident["collector_number"]).lower()}'
+
+
+def resolver_por_impresion(pendientes, cache_dir, sin_red):
+    """Nombres que no están en inglés: se buscan en Scryfall por ID o por set y número.
+    Usa /cards/collection (75 por consulta). Devuelve {nombre original: nombre en inglés}."""
+    ruta = os.path.join(cache_dir, "nombres_por_impresion.json")
+    cache = {}
+    if os.path.exists(ruta):
+        with open(ruta, encoding="utf-8") as f:
+            cache = json.load(f)
+    out, faltan = {}, []
+    for n, ident in pendientes.items():
+        if _clave_id(ident) in cache:
+            out[n] = cache[_clave_id(ident)]
+        else:
+            faltan.append((n, ident))
+    if faltan and not sin_red:
+        log(f"Buscando en Scryfall {len(faltan)} cartas por su impresión (nombres en otro idioma)...")
+        for i in range(0, len(faltan), 75):
+            lote = faltan[i:i + 75]
+            try:
+                data = http_post_json("https://api.scryfall.com/cards/collection", {"identifiers": [x for _, x in lote]})
+            except RuntimeError as e:
+                log(f"  aviso: Scryfall no resolvió un lote ({e})")
+                continue
+            time.sleep(0.12)
+            por_id, por_sn = {}, {}
+            for c in (data or {}).get("data", []):
+                por_id[c.get("id")] = c["name"]
+                por_sn[f'{c.get("set", "").lower()}/{str(c.get("collector_number", "")).lower()}'] = c["name"]
+            for n, ident in lote:
+                en = por_id.get(ident.get("id")) if ident.get("id") else por_sn.get(_clave_id(ident))
+                if en:
+                    out[n] = cache[_clave_id(ident)] = en
+        os.makedirs(cache_dir, exist_ok=True)
+        with open(ruta, "w", encoding="utf-8") as f:
+            json.dump(cache, f)
+    return out
 
 
 def leer_decklist(ruta):
@@ -658,16 +717,29 @@ def main():
         log(f"Leyendo {os.path.basename(ruta)}: formato {formato}, {sum(leidas.values())} cartas")
         for n, q in leidas.items():
             filas[n] = filas.get(n, 0) + q
-    usados = {}
+    usados, usados_nombres = {}, set()
     for ruta in a.excluir:
         for n, q in leer_decklist(ruta).items():
             usados[clave(n)] = usados.get(clave(n), 0) + q
+            usados_nombres.add(n)
     if a.excluir:
         log(f"  {sum(usados.values())} cartas reservadas en {len(a.excluir)} decks")
+
+    # nombres en otro idioma: se resuelven por la impresión (Scryfall ID o set + número)
+    desconocidos = {n: IDS[n] for n in set(filas) | set(usados_nombres)
+                    if n in IDS and not (indice.get(clave(n)) or indice.get(n.lower())) and clave(n) not in TOKENS}
+    traducidos = resolver_por_impresion(desconocidos, a.cache, a.sin_red) if desconocidos else {}
+    if traducidos:
+        log(f"  {len(traducidos)} cartas con nombre en otro idioma resueltas por su impresión")
+        for n, en in traducidos.items():
+            if clave(n) in usados:
+                usados[clave(en)] = usados.get(clave(en), 0) + usados.pop(clave(n))
 
     coleccion, no_encontradas, tokens = {}, [], 0
     for nombre, qty in filas.items():
         c = indice.get(clave(nombre)) or indice.get(nombre.lower())
+        if not c and nombre in traducidos:
+            c = indice.get(clave(traducidos[nombre]))
         if es_carta_de_arte(nombre) or (not c and (clave(nombre) in TOKENS or nombre.lower() in TOKENS)):
             tokens += qty
             continue

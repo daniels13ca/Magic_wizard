@@ -5,11 +5,19 @@ Genera decks de Commander a partir de tu colección de Magic. Funciona con cualq
 Son dos piezas:
 
 1. **`mtg_pipeline.py`**: lee tu colección, la cruza con Scryfall (identidad de color, legalidad, tipo, texto), Scryfall Tagger (roles), EDHREC (qué cartas juega la comunidad con cada comandante) y Commander Spellbook (combos), y genera `datos_mtg.json`.
-2. **`constructor.html`**: página que carga ese JSON, rankea los comandantes que mejor aprovechan tu colección y arma el deck con cuotas ajustables. Funciona sin servidor: ábrela en el navegador o úsala como artifact en Claude.
+2. **`constructor.html`** + **`motor.js`**: página que carga ese JSON, rankea los comandantes que mejor aprovechan tu colección y arma el deck con cuotas ajustables. Funciona sin servidor: ábrela en el navegador o úsala como artifact en Claude. La lógica vive en `motor.js` (sin DOM, se prueba con Node) y la interfaz en `constructor.html`; los dos archivos van juntos.
 
 ## Uso
 
-Solo necesitas Python 3.9 o superior, sin librerías extra.
+Solo necesitas Python 3.9 o superior, sin librerías extra. Con `make` es más corto:
+
+```bash
+make datos      # usa los archivos de data/ y, si existen, excluye los de decks/
+make app        # abre el constructor
+make test       # corre todas las pruebas, sin red (las del motor necesitan Node.js)
+```
+
+Sin `make`:
 
 ```bash
 # 1. Exporta tu colección como CSV o como lista de texto
@@ -40,6 +48,8 @@ El script detecta el formato por las columnas del archivo:
 | Lista de texto | `1 Sol Ring`, `1x Sol Ring (CMR) 472 *F*`, `Sol Ring`, listas de Arena o Archidekt con secciones y categorías |
 
 Los tokens, emblemas y cartas de arte se descartan con los datos de Scryfall. Las cartas que el script no reconoce aparecen al final de la salida.
+
+**Cartas en otros idiomas.** Si el archivo trae el nombre impreso (por ejemplo "Anillo Solar" en vez de "Sol Ring"), el script la busca en Scryfall por su Scryfall ID o por el set y el número de colección, que traen casi todos los exportadores. En listas de texto funciona con el formato `1 Anillo Solar (CMR) 472`. Si no hay ni ID ni set y número, la carta queda como no reconocida.
 
 La primera vez descarga el bulk de Scryfall (unos 150 MB), las etiquetas de roles de Scryfall Tagger y consulta EDHREC para cada comandante posible de tu colección, así que tarda unos minutos. Todo queda en `cache_mtg/`: Scryfall y Tagger se renuevan cada 7 días y EDHREC cada 14.
 
@@ -89,6 +99,17 @@ Ramp, robo, remoción y wipes salen de las etiquetas de [Scryfall Tagger](https:
 - **Exportar e importar decks guardados.** "Copiar todos (JSON)" copia tus decks guardados; "Importar" los recupera en otro navegador o equipo.
 
 Los decks guardados, las fijadas y las excluidas quedan en el navegador (localStorage). Para pasarlos a otro navegador, usa "Copiar todos (JSON)" e "Importar".
+
+## Pruebas
+
+`make test` corre dos grupos de pruebas, sin red:
+
+- **`tests/test_pipeline.py`** (Python): lectura de los 8 formatos de colección, nombres en otros idiomas, roles con Tagger, parejas, combos en bloques y el script completo de punta a punta con los datos simulados de `tests/fixtures_simulados.py`.
+- **`tests/test_motor.js`** (Node): reglas que todo deck debe cumplir (100 cartas, singleton, identidad de color, cartas propias, brackets, combos de 2 cartas, fijas, excluidas, reservas, básicas) en colecciones sintéticas variadas de `tests/colecciones.js`: un color, cinco colores, sin básicas, pocas cartas y con parejas. Incluye una prueba de rendimiento con 3.000 cartas.
+
+## Rendimiento
+
+El ranking aparece de inmediato. Las etiquetas que exigen armar un deck por comandante (bracket máximo y básicas faltantes) se calculan después, en bloques, sin congelar la página. Como referencia: con 650 cartas todo está listo en menos de un segundo; con 10.000 cartas y 700 comandantes, en unos 5 segundos.
 
 ## Pendiente
 
