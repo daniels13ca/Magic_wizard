@@ -7,29 +7,54 @@ Son dos piezas:
 1. **`mtg_pipeline.py`**: lee tu colección, la cruza con Scryfall (identidad de color, legalidad, tipo, texto), Scryfall Tagger (roles), EDHREC (qué cartas juega la comunidad con cada comandante) y Commander Spellbook (combos), y genera `datos_mtg.json`.
 2. **`constructor.html`** + **`motor.js`**: página que carga ese JSON, rankea los comandantes que mejor aprovechan tu colección y arma el deck con cuotas ajustables. Funciona sin servidor: ábrela en el navegador o úsala como artifact en Claude. La lógica vive en `motor.js` (sin DOM, se prueba con Node) y la interfaz en `constructor.html`; los dos archivos van juntos.
 
+## Estructura del repo
+
+| Archivo | Qué es |
+|---|---|
+| `mtg_pipeline.py` | Script que genera `datos_mtg.json` a partir de tu colección |
+| `constructor.html` | Interfaz del constructor de decks (se abre en el navegador) |
+| `motor.js` | Lógica del constructor: puntajes, temas, brackets, combos, exportación. La usan `constructor.html` y las pruebas |
+| `Makefile` | Atajos: `make datos`, `make app`, `make test` |
+| `tests/` | Pruebas automáticas y datos de prueba (ver [Pruebas](#pruebas)) |
+| `README.md`, `ROADMAP.md` | Esta guía y el plan de trabajo |
+
+Se generan al usarlo y no se versionan: `cache_mtg/` (caché de Scryfall, Tagger, EDHREC y Spellbook), `datos_mtg.json`, y tus archivos en `data/` (colección) y `decks/` (decks que no quieres desarmar).
+
+## Requisitos
+
+- **Python 3.9 o superior**, sin librerías extra, para el script.
+- **Un navegador** para el constructor. No necesita servidor ni internet una vez generado el JSON.
+- **Node.js 18 o superior**, solo para correr las pruebas del motor (`brew install node`).
+
 ## Uso
 
-Solo necesitas Python 3.9 o superior, sin librerías extra. Con `make` es más corto:
+1. Exporta tu colección como CSV o como lista de texto (ver [formatos](#formatos-de-colección)) y guárdala en `data/`.
+2. Genera los datos y abre el constructor:
 
 ```bash
-make datos      # usa los archivos de data/ y, si existen, excluye los de decks/
-make app        # abre el constructor
-make test       # corre todas las pruebas, sin red (las del motor necesitan Node.js)
+make datos
+make app
 ```
 
-Sin `make`:
+3. En la página, arrastra `datos_mtg.json` a la barra de arriba.
+
+| Comando | Qué hace |
+|---|---|
+| `make datos` | Corre el script con los archivos de `data/` y, si existen, excluye las cartas de los decks en `decks/` |
+| `make app` | Abre `constructor.html` en el navegador |
+| `make test` | Corre todas las pruebas, sin red |
+
+Sin `make`, los mismos pasos son:
 
 ```bash
-# 1. Exporta tu colección como CSV o como lista de texto
-# 2. Corre el pipeline (puedes pasar varios archivos y se suman)
 python3 mtg_pipeline.py --coleccion data/Coleccion.csv
-
-# Si tienes decks armados que no quieres desarmar, pásale sus listas
-# (texto plano o CSV, en cualquiera de los formatos de abajo)
-python3 mtg_pipeline.py --coleccion data/Coleccion.csv --excluir decks/*.txt
-
-# 3. Abre constructor.html y arrastra datos_mtg.json
 open constructor.html
+```
+
+Puedes pasar varios archivos a `--coleccion` y se suman. Si tienes decks armados que no quieres desarmar, exporta sus listas (en texto o CSV), guárdalas en `decks/` y agrega `--excluir`:
+
+```bash
+python3 mtg_pipeline.py --coleccion data/Coleccion.csv --excluir decks/*.txt
 ```
 
 ### Formatos de colección
@@ -57,8 +82,8 @@ La primera vez descarga el bulk de Scryfall (unos 150 MB), las etiquetas de role
 
 | Opción | Qué hace |
 |---|---|
-| `--coleccion` | CSV exportado de Moxfield (obligatorio) |
-| `--excluir` | Decklists en texto plano cuyas cartas no están disponibles |
+| `--coleccion` | Uno o varios archivos de colección, en cualquiera de los formatos de arriba (obligatorio) |
+| `--excluir` | Listas de decks ya armados, en texto o CSV: sus cartas no se usan en decks nuevos |
 | `--salida` | Nombre del JSON de salida (por defecto `datos_mtg.json`) |
 | `--cache` | Carpeta de caché (por defecto `cache_mtg`) |
 | `--max-comandantes` | Límite de comandantes a consultar en EDHREC (por defecto 250) |
@@ -82,7 +107,7 @@ La primera vez descarga el bulk de Scryfall (unos 150 MB), las etiquetas de role
 
 ### Roles de las cartas
 
-Ramp, robo, remoción y wipes salen de las etiquetas de [Scryfall Tagger](https://tagger.scryfall.com), que mantiene la comunidad (`otag:ramp`, `otag:draw`, `otag:removal`, `otag:sweeper` y variantes). Las cartas de los últimos 120 días que todavía no tienen etiquetas, y cualquier rol cuya descarga falle, se detectan con expresiones regulares sobre el texto oracle (`R_RAMP`, `R_DRAW`, `R_REMOVAL` y `R_WIPE` en el script). La página muestra cuál de las dos fuentes usó tu JSON.
+Ramp, robo, remoción y wipes salen de las etiquetas de [Scryfall Tagger](https://tagger.scryfall.com), que mantiene la comunidad: `otag:ramp`, `otag:draw`, `otag:removal` y `otag:board-wipe`. El script muestra cuántas cartas trae cada una. Las cartas de los últimos 120 días que todavía no tienen etiquetas, y cualquier rol cuya descarga falle, se detectan con expresiones regulares sobre el texto oracle (`R_RAMP`, `R_DRAW`, `R_REMOVAL` y `R_WIPE` en el script). La página muestra cuál de las dos fuentes usó tu JSON.
 
 ## Qué puedes hacer en la página
 
@@ -102,7 +127,7 @@ Los decks guardados, las fijadas y las excluidas quedan en el navegador (localSt
 
 ## Pruebas
 
-`make test` corre dos grupos de pruebas, sin red:
+`make test` corre dos grupos de pruebas, sin red. Conviene correrlo antes de cada commit.
 
 - **`tests/test_pipeline.py`** (Python): lectura de los 8 formatos de colección, nombres en otros idiomas, roles con Tagger, parejas, combos en bloques y el script completo de punta a punta con los datos simulados de `tests/fixtures_simulados.py`.
 - **`tests/test_motor.js`** (Node): reglas que todo deck debe cumplir (100 cartas, singleton, identidad de color, cartas propias, brackets, combos de 2 cartas, fijas, excluidas, reservas, básicas) en colecciones sintéticas variadas de `tests/colecciones.js`: un color, cinco colores, sin básicas, pocas cartas y con parejas. Incluye una prueba de rendimiento con 3.000 cartas.
