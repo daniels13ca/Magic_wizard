@@ -99,7 +99,7 @@ Lo que más mejora la calidad de los decks.
 
 - **EDHREC para parejas.** Hoy las recomendaciones de una pareja son la unión de las de cada comandante. EDHREC tiene páginas propias para parejas que darían mejores sugerencias.
 - **Verificar los nombres de las etiquetas de Tagger** en la primera corrida real y quitar los que no existan. El script ya muestra cuántas cartas trae cada etiqueta.
-- **Verificar Commander Spellbook en la primera corrida real.** Se implementó con la documentación del cliente oficial, sin poder llamar la API desde el entorno de desarrollo.
+- **Combos en colecciones grandes.** Spellbook acepta hasta 600 cartas por consulta, así que las colecciones más grandes van en bloques, con dos repartos distintos. Un combo partido entre bloques se recupera por la lista de "a una carta", pero un combo de 4 o más piezas todavía se puede perder si los dos repartos lo parten mal. Una solución completa sería bajar la base de combos de Spellbook y cruzarla localmente.
 - **Combos tempranos en bracket 3.** Las reglas piden evitar combos infinitos de 2 cartas tempranos en bracket 3. Hoy se permiten todos; se podría usar el `bracketTag` de Commander Spellbook para distinguirlos.
 
 ## Ideas sueltas

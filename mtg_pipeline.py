@@ -487,6 +487,7 @@ def es_carta_de_arte(nombre):
 
 # ---------------------------------------------------------------- Commander Spellbook
 SPELLBOOK = "https://backend.commanderspellbook.com/find-my-combos"
+SPELLBOOK_MAX = 590   # la API acepta hasta 600 cartas en "main"; se deja margen
 LISTAS_COMBOS = ["included", "almostIncluded", "almostIncludedByAddingColors"]
 
 
@@ -528,6 +529,36 @@ def resumir_combo(v):
             "pop": v.get("popularity") or 0, "mana": v.get("manaNeeded") or ""}
 
 
+def _combos_bloque(nombres):
+    """Una consulta paginada a find-my-combos con hasta SPELLBOOK_MAX cartas."""
+    # Dos formas que acepta la API: JSON con "main" y "commanders", o una lista de texto.
+    intentos = [("JSON", {"main": [{"card": n, "quantity": 1} for n in nombres], "commanders": []}, False),
+                ("texto", "\n".join(f"1 {n}" for n in nombres), True)]
+    errores = []
+    for forma, cuerpo, es_texto in intentos:
+        try:
+            data = http_post_json(SPELLBOOK + "?limit=100", cuerpo, texto=es_texto)
+            break
+        except RuntimeError as e:
+            errores.append(f"{forma}: {e}")
+    else:
+        raise RuntimeError(" | ".join(errores))
+    if errores:
+        log(f"  la consulta en JSON falló, funcionó como {forma}")
+    salida, url = [], SPELLBOOK + "?limit=100"
+    while url:
+        if data is None:
+            data = http_post_json(url, cuerpo, texto=es_texto)
+        if not data:
+            break
+        res = data.get("results") or {}
+        for lista in LISTAS_COMBOS:
+            salida.extend(resumir_combo(v) for v in res.get(lista) or [])
+        url, data = data.get("next"), None
+        time.sleep(0.3)
+    return salida
+
+
 def combos_coleccion(nombres, cache_dir, sin_red):
     """Combos de Commander Spellbook completos o a una carta en la colección (endpoint find-my-combos)."""
     import hashlib
@@ -540,36 +571,21 @@ def combos_coleccion(nombres, cache_dir, sin_red):
             return cache["combos"]
     if sin_red:
         return None
-    log(f"Buscando combos en Commander Spellbook para {len(nombres)} cartas...")
-    # Dos formas que acepta la API: JSON con "main" y "commanders", o una lista de texto.
-    intentos = [("JSON", {"main": [{"card": n, "quantity": 1} for n in nombres], "commanders": []}, False),
-                ("texto", "\n".join(f"1 {n}" for n in nombres), True)]
-    errores = []
-    for forma, cuerpo, es_texto in intentos:
-        try:
-            primera = http_post_json(SPELLBOOK + "?limit=100", cuerpo, texto=es_texto)
-            break
-        except RuntimeError as e:
-            errores.append(f"{forma}: {e}")
-    else:
-        raise RuntimeError(" | ".join(errores))
-    if errores:
-        log(f"  la consulta en JSON falló, funcionó como {forma}")
-    url, vistos, combos, data = SPELLBOOK + "?limit=100", set(), [], primera
-    while url:
-        if data is None:
-            data = http_post_json(url, cuerpo, texto=es_texto)
-        if not data:
-            break
-        res = data.get("results") or {}
-        for lista in LISTAS_COMBOS:
-            for v in res.get(lista) or []:
-                r = resumir_combo(v)
-                if r["id"] not in vistos and r["c"]:
-                    vistos.add(r["id"])
-                    combos.append(r)
-        url, data = data.get("next"), None
-        time.sleep(0.3)
+    # Colecciones de más de 600 cartas van en bloques. Un combo partido entre bloques aparece en
+    # "almostIncluded" de cada bloque; como "falta" se recalcula contra la colección completa,
+    # queda marcado como completo. Con dos repartos distintos, perder un combo exige que ambos lo partan mal.
+    n = -(-len(nombres) // SPELLBOOK_MAX)
+    bloques = [nombres[i:i + SPELLBOOK_MAX] for i in range(0, len(nombres), SPELLBOOK_MAX)]
+    if n > 1:  # segunda pasada con otro reparto: rescata combos que la primera dejó partidos
+        bloques += [nombres[i::n] for i in range(n)]
+    log(f"Buscando combos en Commander Spellbook para {len(nombres)} cartas"
+        + (f" en {len(bloques)} consultas (la API acepta hasta 600 cartas por consulta)..." if n > 1 else "..."))
+    vistos, combos = set(), []
+    for bloque in bloques:
+        for r in _combos_bloque(bloque):
+            if r["id"] not in vistos and r["c"]:
+                vistos.add(r["id"])
+                combos.append(r)
     os.makedirs(cache_dir, exist_ok=True)
     with open(ruta, "w", encoding="utf-8") as f:
         json.dump({"firma": firma, "combos": combos}, f)
@@ -711,7 +727,8 @@ def main():
     combos = []
     if not a.sin_combos:
         try:
-            r = combos_coleccion([c["n"] for c in coleccion.values() if c["total"] > 0], a.cache, a.sin_red)
+            por_color = sorted((c for c in coleccion.values() if c["total"] > 0), key=lambda c: (len(c["ci"]), c["ci"], c["n"]))
+            r = combos_coleccion([c["n"] for c in por_color], a.cache, a.sin_red)
         except Exception as e:  # noqa: BLE001
             r = None
             log(f"  aviso: no se pudo consultar Commander Spellbook ({e})")
