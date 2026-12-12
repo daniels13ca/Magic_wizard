@@ -228,11 +228,13 @@ _C = {k: [re.compile(p) for p in v] for k, v in
 # ---------------------------------------------------------------- Scryfall Tagger
 # Etiquetas curadas por la comunidad en tagger.scryfall.com. Se prueban varios nombres por rol
 # y se unen los resultados; si un nombre no existe, Scryfall responde 404 y se ignora.
+# Verificado contra Scryfall en dic 2026: card-draw no existe, spot-removal está dentro de removal,
+# y sweeper, board-wipe, boardwipe y mass-removal son la misma etiqueta (943 cartas).
 TAGGER = {
     "ramp": ["ramp"],
-    "robo": ["draw", "card-draw"],
-    "remocion": ["removal", "spot-removal"],
-    "wipe": ["sweeper", "board-wipe", "boardwipe", "mass-removal"],
+    "robo": ["draw"],
+    "remocion": ["removal"],
+    "wipe": ["board-wipe"],
 }
 TAGS = {}           # rol -> set(claves) cuando la descarga funcionó
 TOKENS = set()      # nombres de tokens, emblemas y art series según Scryfall
@@ -488,10 +490,11 @@ SPELLBOOK = "https://backend.commanderspellbook.com/find-my-combos"
 LISTAS_COMBOS = ["included", "almostIncluded", "almostIncludedByAddingColors"]
 
 
-def http_post_json(url, cuerpo, reintentos=3):
-    datos = json.dumps(cuerpo).encode("utf-8")
+def http_post_json(url, cuerpo, reintentos=3, texto=False):
+    datos = (cuerpo if texto else json.dumps(cuerpo)).encode("utf-8")
     req = urllib.request.Request(url, data=datos, method="POST", headers={
-        "User-Agent": UA, "Accept": "application/json", "Content-Type": "application/json"})
+        "User-Agent": UA, "Accept": "application/json",
+        "Content-Type": "text/plain; charset=utf-8" if texto else "application/json"})
     for intento in range(reintentos):
         try:
             with urllib.request.urlopen(req, timeout=120) as r:
@@ -501,7 +504,12 @@ def http_post_json(url, cuerpo, reintentos=3):
                 time.sleep(5 * (intento + 1))
                 continue
             if intento == reintentos - 1 or e.code < 500:
-                raise
+                detalle = ""
+                try:
+                    detalle = e.read().decode("utf-8", "replace")[:400]
+                except Exception:  # noqa: BLE001
+                    pass
+                raise RuntimeError(f"HTTP {e.code} {e.reason}: {detalle or 'sin detalle'}") from None
         except urllib.error.URLError:
             if intento == reintentos - 1:
                 raise
@@ -533,10 +541,24 @@ def combos_coleccion(nombres, cache_dir, sin_red):
     if sin_red:
         return None
     log(f"Buscando combos en Commander Spellbook para {len(nombres)} cartas...")
-    cuerpo = {"main": [{"card": n, "quantity": 1} for n in nombres], "commanders": []}
-    url, vistos, combos = SPELLBOOK + "?limit=1000", set(), []
+    # Dos formas que acepta la API: JSON con "main" y "commanders", o una lista de texto.
+    intentos = [("JSON", {"main": [{"card": n, "quantity": 1} for n in nombres], "commanders": []}, False),
+                ("texto", "\n".join(f"1 {n}" for n in nombres), True)]
+    errores = []
+    for forma, cuerpo, es_texto in intentos:
+        try:
+            primera = http_post_json(SPELLBOOK + "?limit=100", cuerpo, texto=es_texto)
+            break
+        except RuntimeError as e:
+            errores.append(f"{forma}: {e}")
+    else:
+        raise RuntimeError(" | ".join(errores))
+    if errores:
+        log(f"  la consulta en JSON falló, funcionó como {forma}")
+    url, vistos, combos, data = SPELLBOOK + "?limit=100", set(), [], primera
     while url:
-        data = http_post_json(url, cuerpo)
+        if data is None:
+            data = http_post_json(url, cuerpo, texto=es_texto)
         if not data:
             break
         res = data.get("results") or {}
@@ -546,7 +568,7 @@ def combos_coleccion(nombres, cache_dir, sin_red):
                 if r["id"] not in vistos and r["c"]:
                     vistos.add(r["id"])
                     combos.append(r)
-        url = data.get("next")
+        url, data = data.get("next"), None
         time.sleep(0.3)
     os.makedirs(cache_dir, exist_ok=True)
     with open(ruta, "w", encoding="utf-8") as f:
