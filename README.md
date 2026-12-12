@@ -1,10 +1,10 @@
 # Magic Wizard
 
-Genera decks de Commander a partir de tu colección de Magic en Moxfield.
+Genera decks de Commander a partir de tu colección de Magic. Funciona con cualquier colección y con los exportadores más comunes.
 
 Son dos piezas:
 
-1. **`mtg_pipeline.py`**: lee el CSV de tu colección, lo cruza con Scryfall (identidad de color, legalidad, tipo, texto) y con EDHREC (qué cartas juega la comunidad con cada comandante) y genera `datos_mtg.json`.
+1. **`mtg_pipeline.py`**: lee tu colección, la cruza con Scryfall (identidad de color, legalidad, tipo, texto), Scryfall Tagger (roles), EDHREC (qué cartas juega la comunidad con cada comandante) y Commander Spellbook (combos), y genera `datos_mtg.json`.
 2. **`constructor.html`**: página que carga ese JSON, rankea los comandantes que mejor aprovechan tu colección y arma el deck con cuotas ajustables. Funciona sin servidor: ábrela en el navegador o úsala como artifact en Claude.
 
 ## Uso
@@ -12,17 +12,34 @@ Son dos piezas:
 Solo necesitas Python 3.9 o superior, sin librerías extra.
 
 ```bash
-# 1. Exporta tu colección en Moxfield: Collection → More → Export → CSV
-# 2. Corre el pipeline
+# 1. Exporta tu colección como CSV o como lista de texto
+# 2. Corre el pipeline (puedes pasar varios archivos y se suman)
 python3 mtg_pipeline.py --coleccion data/Coleccion.csv
 
 # Si tienes decks armados que no quieres desarmar, pásale sus listas
-# (en Moxfield: More → Export → Plain Text, guárdalas como .txt)
+# (texto plano o CSV, en cualquiera de los formatos de abajo)
 python3 mtg_pipeline.py --coleccion data/Coleccion.csv --excluir decks/*.txt
 
 # 3. Abre constructor.html y arrastra datos_mtg.json
 open constructor.html
 ```
+
+### Formatos de colección
+
+El script detecta el formato por las columnas del archivo:
+
+| Origen | Cómo exportar |
+|---|---|
+| Moxfield | Collection → More → Export → CSV |
+| Archidekt | Collection → Export → CSV |
+| ManaBox | Collection → Export → CSV |
+| Deckbox | Inventory → Export → CSV |
+| TCGplayer app | Collection → Export → CSV |
+| Dragon Shield | Export → CSV |
+| Cualquier CSV | Con una columna de nombre (`Name`, `Card Name`...) y opcionalmente una de cantidad (`Count`, `Quantity`...). Acepta coma, punto y coma o tabulador |
+| Lista de texto | `1 Sol Ring`, `1x Sol Ring (CMR) 472 *F*`, `Sol Ring`, listas de Arena o Archidekt con secciones y categorías |
+
+Los tokens, emblemas y cartas de arte se descartan con los datos de Scryfall. Las cartas que el script no reconoce aparecen al final de la salida.
 
 La primera vez descarga el bulk de Scryfall (unos 150 MB), las etiquetas de roles de Scryfall Tagger y consulta EDHREC para cada comandante posible de tu colección, así que tarda unos minutos. Todo queda en `cache_mtg/`: Scryfall y Tagger se renuevan cada 7 días y EDHREC cada 14.
 
@@ -38,6 +55,7 @@ La primera vez descarga el bulk de Scryfall (unos 150 MB), las etiquetas de role
 | `--sin-red` | No descarga nada, usa solo la caché |
 | `--scryfall-archivo` | Usa un `oracle-cards.json` que ya tengas |
 | `--sin-tagger` | No usa Scryfall Tagger: detecta los roles solo por el texto de las cartas |
+| `--sin-combos` | No consulta Commander Spellbook |
 
 ## Dos modos
 
@@ -65,9 +83,12 @@ Ramp, robo, remoción y wipes salen de las etiquetas de [Scryfall Tagger](https:
 - **Cuotas sin cumplir.** Si falta ramp, robo, remoción o wipes, explica por qué y sugiere qué comprar según EDHREC, con precio.
 - **Parejas de comandantes.** Partner, Partner with, Friends forever, Choose a Background y Doctor's companion aparecen en el ranking como "Pareja", con la identidad de color combinada.
 - **Mis decks.** Guarda decks con nombre, ábrelos después con sus ajustes, fijadas y excluidas, y ve qué cambió desde que los guardaste. Con "Descontar las cartas que ya están en mis otros decks guardados", un deck nuevo no usa cartas ni básicas que ya estén en otro.
-- **Copiar para Moxfield.** El comandante (o los dos) va en las primeras líneas: al importar, márcalo como comandante si Moxfield no lo detecta.
+- **Combos.** Muestra los combos de [Commander Spellbook](https://commanderspellbook.com) que ya están en el deck, los que puedes armar con tu colección ("Agregar al deck" fija sus piezas) y los que están a una carta, con su precio. En los brackets 1 y 2 no arma combos infinitos de 2 cartas, como piden las reglas.
+- **Básicas de sobra.** Si tu colección casi no trae tierras básicas (menos de 20), asume que tienes de sobra. Lo puedes cambiar en los ajustes.
+- **Copiar la lista** en el formato de Moxfield, Archidekt (con categorías y el comandante marcado), Arena / MTGO (secciones Commander y Deck) o texto por categorías.
+- **Exportar e importar decks guardados.** "Copiar todos (JSON)" copia tus decks guardados; "Importar" los recupera en otro navegador o equipo.
 
-Los decks guardados, las fijadas y las excluidas quedan en el navegador (localStorage). Si abres la página en otro navegador o borras sus datos, no aparecen.
+Los decks guardados, las fijadas y las excluidas quedan en el navegador (localStorage). Para pasarlos a otro navegador, usa "Copiar todos (JSON)" e "Importar".
 
 ## Pendiente
 

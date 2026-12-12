@@ -165,6 +165,8 @@ def cargar_scryfall(cache_dir, archivo=None, sin_red=False):
     indice = {}
     for c in cartas:
         if c.get("layout") in LAYOUTS_IGNORADOS:
+            TOKENS.add(clave(c["name"]))
+            TOKENS.add(c["name"].lower())
             continue
         for k in {clave(c["name"]), c["name"].lower()}:
             # preferir la versión que sí es legal en Commander
@@ -233,6 +235,7 @@ TAGGER = {
     "wipe": ["sweeper", "board-wipe", "boardwipe", "mass-removal"],
 }
 TAGS = {}           # rol -> set(claves) cuando la descarga funcionó
+TOKENS = set()      # nombres de tokens, emblemas y art series según Scryfall
 DIAS_CARTA_NUEVA = 120
 
 
@@ -271,9 +274,11 @@ def cargar_tagger(cache_dir, sin_red):
                 r = None
             if r:
                 total |= r
+            if r is not None:
+                log(f"    otag:{tag:<14} {len(r):>6,} cartas" + ("" if r else "  (la etiqueta no existe o no tiene cartas)"))
         if total:
             TAGS[rol] = total
-        log(f"  {rol:<9} {len(total):>6,} cartas" + ("" if total else "  (sin datos, se usa detección por texto)"))
+        log(f"  {rol:<9} {len(total):>6,} cartas en total" + ("" if total else "  (sin datos, se usa detección por texto)"))
 
 
 def es_nueva(c):
@@ -381,34 +386,172 @@ def es_token_moxfield(edicion):
     return bool(re.fullmatch(r"[taf][a-z0-9]{3}", edicion or ""))
 
 
-def leer_coleccion(ruta):
-    filas = {}
-    with open(ruta, encoding="utf-8-sig", newline="") as f:
-        for row in csv.DictReader(f):
-            nombre = (row.get("Name") or "").strip()
-            if not nombre or es_token_moxfield(row.get("Edition", "").strip().lower()):
-                continue
-            if (row.get("Proxy") or "").strip().lower() == "true":
-                pass  # los proxies cuentan, ajusta aquí si no los quieres
-            try:
-                n = int(row.get("Count") or 1)
-            except ValueError:
-                n = 1
-            filas[nombre] = filas.get(nombre, 0) + n
-    return filas
+# Columnas reconocidas, en minúsculas. El primer nombre que aparezca gana.
+COLS_CANTIDAD = ["count", "quantity", "qty", "amount", "cantidad", "copies"]
+COLS_NOMBRE = ["name", "card name", "card_name", "card", "nombre", "simple name", "product name"]
+SECCIONES = {"commander", "commanders", "deck", "main", "mainboard", "sideboard", "maybeboard",
+             "companion", "considering", "tokens", "lands", "creatures", "spells"}
 
 
-def leer_decklist(ruta):
-    """Texto plano de Moxfield: '1 Sol Ring (BLC) 129'. Ignora encabezados."""
-    usados = {}
+def formato_csv(cols):
+    c = set(cols)
+    if "manabox id" in c:
+        return "ManaBox"
+    if "folder name" in c and "card name" in c:
+        return "Dragon Shield"
+    if "simple name" in c or "product name" in c:
+        return "TCGplayer"
+    if "tradelist count" in c and "edition code" in c:
+        return "Deckbox"
+    if "tradelist count" in c:
+        return "Moxfield"
+    if "quantity" in c and ("edition code" in c or "scryfall id" in c):
+        return "Archidekt"
+    return "CSV genérico"
+
+
+def limpiar_nombre(n):
+    n = re.sub(r"\s*\*[A-Z]+\*\s*$", "", n.strip())          # *F*, *E*
+    n = re.sub(r"\s*\[[^\]]*\]\s*$", "", n)                 # [categoría]
+    n = re.sub(r"\s*\^[^^]*\^\s*$", "", n)                   # ^etiqueta^
+    n = re.sub(r"\s*\([A-Za-z0-9]{2,6}\)(\s+[\w★-]+)?\s*$", "", n)  # (SET) 123
+    return n.strip()
+
+
+def leer_texto(ruta):
+    """Listas de texto: '1 Sol Ring', '1x Sol Ring (CMR) 123 *F*', 'Sol Ring', MTGA, Archidekt..."""
+    cartas = {}
     with open(ruta, encoding="utf-8-sig") as f:
         for linea in f:
             linea = linea.strip()
-            m = re.match(r"^(\d+)x?\s+(.+?)(\s+\([A-Za-z0-9]+\).*)?(\s+\*F\*)?$", linea)
-            if not m:
+            if not linea or linea.startswith(("//", "#")):
                 continue
-            usados[m.group(2).strip()] = usados.get(m.group(2).strip(), 0) + int(m.group(1))
-    return usados
+            base = linea.rstrip(":").strip().lower()
+            if base in SECCIONES or (linea.endswith(":") and not re.match(r"^\d", linea)):
+                continue
+            m = re.match(r"^(\d+)\s*[xX]?\s+(.+)$", linea)
+            n, nombre = (int(m.group(1)), m.group(2)) if m else (1, linea)
+            nombre = limpiar_nombre(nombre)
+            if nombre:
+                cartas[nombre] = cartas.get(nombre, 0) + n
+    return cartas
+
+
+def leer_coleccion(ruta):
+    """Lee un CSV de cualquier exportador conocido o una lista de texto. Devuelve ({nombre: cantidad}, formato)."""
+    with open(ruta, encoding="utf-8-sig", newline="") as f:
+        muestra = f.read(8192)
+    primera = muestra.splitlines()[0] if muestra else ""
+    try:
+        dialecto = csv.Sniffer().sniff(muestra, delimiters=",;\t")
+    except csv.Error:
+        dialecto = None
+    cols = [c.strip().lower() for c in next(csv.reader([primera], dialecto))] if dialecto and primera else []
+    # TCGplayer pone la variante en "Name" (Chaos Warp (Showcase)); "Simple Name" trae el nombre limpio
+    col_nombre = "simple name" if "simple name" in cols else next((c for c in COLS_NOMBRE if c in cols), None)
+    if not col_nombre:
+        return leer_texto(ruta), "texto"
+    col_cant = next((c for c in COLS_CANTIDAD if c in cols), None)
+    formato = formato_csv(cols)
+    filas = {}
+    with open(ruta, encoding="utf-8-sig", newline="") as f:
+        lector = csv.reader(f, dialecto)
+        encabezado = [c.strip().lower() for c in next(lector)]
+        for valores in lector:
+            row = dict(zip(encabezado, valores))
+            nombre = limpiar_nombre(row.get(col_nombre) or "")
+            if not nombre:
+                continue
+            if formato == "Moxfield" and es_token_moxfield((row.get("edition") or "").strip().lower()):
+                continue
+            try:
+                n = int(float(row.get(col_cant) or 1)) if col_cant else 1
+            except ValueError:
+                n = 1
+            if n > 0:
+                filas[nombre] = filas.get(nombre, 0) + n
+    return filas, formato
+
+
+def leer_decklist(ruta):
+    """Decks que no quieres desarmar, en texto o CSV de cualquier formato reconocido."""
+    return leer_coleccion(ruta)[0]
+
+
+def es_carta_de_arte(nombre):
+    partes = nombre.split(" // ")
+    return len(partes) == 2 and clave(partes[0]) == clave(partes[1])
+
+
+# ---------------------------------------------------------------- Commander Spellbook
+SPELLBOOK = "https://backend.commanderspellbook.com/find-my-combos"
+LISTAS_COMBOS = ["included", "almostIncluded", "almostIncludedByAddingColors"]
+
+
+def http_post_json(url, cuerpo, reintentos=3):
+    datos = json.dumps(cuerpo).encode("utf-8")
+    req = urllib.request.Request(url, data=datos, method="POST", headers={
+        "User-Agent": UA, "Accept": "application/json", "Content-Type": "application/json"})
+    for intento in range(reintentos):
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                time.sleep(5 * (intento + 1))
+                continue
+            if intento == reintentos - 1 or e.code < 500:
+                raise
+        except urllib.error.URLError:
+            if intento == reintentos - 1:
+                raise
+        time.sleep(2 * (intento + 1))
+    return None
+
+
+def resumir_combo(v):
+    usa = [((u.get("card") or {}).get("name")) for u in v.get("uses") or []]
+    usa = [n for n in usa if n]
+    req = [((t.get("template") or {}).get("name")) for t in v.get("requires") or []]
+    prod = [((f.get("feature") or {}).get("name")) for f in v.get("produces") or []]
+    return {"id": str(v.get("id", "")), "nc": usa, "c": [clave(n) for n in usa],
+            "req": [x for x in req if x], "prod": [x for x in prod if x][:6],
+            "ci": ci_str(list(v.get("identity") or "")), "bt": v.get("bracketTag") or "",
+            "pop": v.get("popularity") or 0, "mana": v.get("manaNeeded") or ""}
+
+
+def combos_coleccion(nombres, cache_dir, sin_red):
+    """Combos de Commander Spellbook completos o a una carta en la colección (endpoint find-my-combos)."""
+    import hashlib
+    firma = hashlib.sha1("\n".join(sorted(nombres)).encode("utf-8")).hexdigest()
+    ruta = os.path.join(cache_dir, "spellbook.json")
+    if os.path.exists(ruta):
+        with open(ruta, encoding="utf-8") as f:
+            cache = json.load(f)
+        if cache.get("firma") == firma and (sin_red or time.time() - os.path.getmtime(ruta) < 7 * 86400):
+            return cache["combos"]
+    if sin_red:
+        return None
+    log(f"Buscando combos en Commander Spellbook para {len(nombres)} cartas...")
+    cuerpo = {"main": [{"card": n, "quantity": 1} for n in nombres], "commanders": []}
+    url, vistos, combos = SPELLBOOK + "?limit=1000", set(), []
+    while url:
+        data = http_post_json(url, cuerpo)
+        if not data:
+            break
+        res = data.get("results") or {}
+        for lista in LISTAS_COMBOS:
+            for v in res.get(lista) or []:
+                r = resumir_combo(v)
+                if r["id"] not in vistos and r["c"]:
+                    vistos.add(r["id"])
+                    combos.append(r)
+        url = data.get("next")
+        time.sleep(0.3)
+    os.makedirs(cache_dir, exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as f:
+        json.dump({"firma": firma, "combos": combos}, f)
+    return combos
 
 
 # ---------------------------------------------------------------- EDHREC
@@ -454,7 +597,8 @@ def edhrec_comandante(nombre, cache_dir, sin_red):
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description="Colección Moxfield + Scryfall + EDHREC para el constructor de Commander")
-    ap.add_argument("--coleccion", required=True)
+    ap.add_argument("--coleccion", required=True, nargs="+",
+                    help="Uno o varios archivos: CSV de Moxfield, Archidekt, ManaBox, Deckbox, TCGplayer, Dragon Shield o lista de texto")
     ap.add_argument("--excluir", nargs="*", default=[], help="Decklists en texto plano cuyas cartas no están disponibles")
     ap.add_argument("--salida", default="datos_mtg.json")
     ap.add_argument("--cache", default="cache_mtg")
@@ -462,6 +606,7 @@ def main():
     ap.add_argument("--sin-red", action="store_true")
     ap.add_argument("--scryfall-archivo")
     ap.add_argument("--sin-tagger", action="store_true", help="Detectar roles solo por texto")
+    ap.add_argument("--sin-combos", action="store_true", help="No consultar Commander Spellbook")
     a = ap.parse_args()
 
     os.makedirs(a.cache, exist_ok=True)
@@ -469,8 +614,12 @@ def main():
     if not a.sin_tagger:
         cargar_tagger(a.cache, a.sin_red)
 
-    log(f"Leyendo colección {a.coleccion}...")
-    filas = leer_coleccion(a.coleccion)
+    filas = {}
+    for ruta in a.coleccion:
+        leidas, formato = leer_coleccion(ruta)
+        log(f"Leyendo {os.path.basename(ruta)}: formato {formato}, {sum(leidas.values())} cartas")
+        for n, q in leidas.items():
+            filas[n] = filas.get(n, 0) + q
     usados = {}
     for ruta in a.excluir:
         for n, q in leer_decklist(ruta).items():
@@ -478,9 +627,12 @@ def main():
     if a.excluir:
         log(f"  {sum(usados.values())} cartas reservadas en {len(a.excluir)} decks")
 
-    coleccion, no_encontradas = {}, []
+    coleccion, no_encontradas, tokens = {}, [], 0
     for nombre, qty in filas.items():
         c = indice.get(clave(nombre)) or indice.get(nombre.lower())
+        if es_carta_de_arte(nombre) or (not c and (clave(nombre) in TOKENS or nombre.lower() in TOKENS)):
+            tokens += qty
+            continue
         if not c:
             no_encontradas.append(nombre)
             continue
@@ -497,7 +649,7 @@ def main():
             r = resumen_carta(c, libre)
             r["total"] = qty
             coleccion[k] = r
-    log(f"  {len(coleccion)} cartas distintas reconocidas, {len(no_encontradas)} sin reconocer")
+    log(f"  {len(coleccion)} cartas distintas reconocidas, {tokens} tokens o cartas de arte ignorados, {len(no_encontradas)} sin reconocer")
 
     candidatos = [k for k, r in coleccion.items()
                   if r["total"] > 0 and puede_ser_comandante(indice.get(k) or indice[r["n"].lower()])]
@@ -534,14 +686,36 @@ def main():
         tengo = sum(1 for rk, *_ in c["recs"] if coleccion.get(rk, {}).get("q", 0) > 0)
         log(f"  {c['n']:<45} {c['ci'] or 'C':<5} {tengo:>3}/{len(c['recs'])} recomendadas en tu colección")
 
+    combos = []
+    if not a.sin_combos:
+        try:
+            r = combos_coleccion([c["n"] for c in coleccion.values() if c["total"] > 0], a.cache, a.sin_red)
+        except Exception as e:  # noqa: BLE001
+            r = None
+            log(f"  aviso: no se pudo consultar Commander Spellbook ({e})")
+        for cb in r or []:
+            cb["falta"] = [k for k in cb["c"] if coleccion.get(k, {}).get("total", 0) <= 0]
+            if len(cb["falta"]) > 1:
+                continue
+            for k in cb["falta"]:
+                if k not in extra and k in indice:
+                    extra[k] = resumen_carta(indice[k])
+                    extra[k].pop("txt", None)
+            combos.append(cb)
+        if r is not None:
+            inf = sum(1 for cb in combos if not cb["falta"] and any("nfinite" in x for x in cb["prod"]))
+            log(f"  {sum(1 for cb in combos if not cb['falta'])} combos completos en tu colección ({inf} infinitos), "
+                f"{sum(1 for cb in combos if cb['falta'])} a una carta")
+
     salida = {
-        "version": 2,
+        "version": 3,
         "roles_fuente": "tagger" if TAGS else "texto",
         "generado": datetime.now().isoformat(timespec="minutes"),
-        "fuente": os.path.basename(a.coleccion),
+        "fuente": ", ".join(os.path.basename(r) for r in a.coleccion),
         "coleccion": coleccion,
         "extra": extra,
         "comandantes": comandantes,
+        "combos": combos,
         "no_encontradas": no_encontradas,
     }
     with open(a.salida, "w", encoding="utf-8") as f:

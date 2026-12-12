@@ -101,7 +101,14 @@ tr.sel{background:light-dark(#e4ecfb,#23304d)!important}
   </div>
 </section>
 <section class="panel" aria-labelledby="h-mis">
-  <h2 id="h-mis">Mis decks</h2>
+  <div class="cab"><h2 id="h-mis">Mis decks</h2>
+    <div class="acciones"><button class="btn" id="expDecks" type="button">Copiar todos (JSON)</button><button class="btn" id="impDecks" type="button" aria-expanded="false">Importar</button></div></div>
+  <div class="imp" id="impPanel" hidden>
+    <label for="impTxt" class="sm">Pega el JSON que copiaste con "Copiar todos", o elige el archivo</label>
+    <textarea id="impTxt" rows="4" placeholder='{"app":"magic-wizard", "decks":[...]}'></textarea>
+    <div class="fila"><input type="file" id="impFile" accept=".json,application/json,.txt"><button class="btn pri" id="impOk" type="button">Importar</button></div>
+    <p class="sm" id="impMsg" role="status"></p>
+  </div>
   <div id="misDecks"><p class="mut sm">Cuando guardes un deck aparece aquí. Puedes abrirlo, copiar su lista o descontar sus cartas al armar otros.</p></div>
 </section>
 </div>
@@ -109,6 +116,18 @@ tr.sel{background:light-dark(#e4ecfb,#23304d)!important}
 <style>
 .cab{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:12px}
 .izq{display:grid;gap:20px;align-content:start}
+.sel{min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:0 8px;font-size:16px}
+.imp{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.imp textarea{width:100%;font:14px/1.4 ui-monospace,monospace;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:8px;margin-top:4px}
+.imp input[type=file]{flex:1 1 200px;font-size:14px}
+.combos{border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:8px;padding:12px 14px;margin-bottom:16px}
+.combos h3{font-size:16px;margin:0 0 6px}.combos h4{font-size:14px;margin:12px 0 4px;color:var(--mut)}
+.combos ul{list-style:none;margin:0;padding:0}
+.combos li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:6px 0;border-top:1px dotted var(--line);align-items:center}
+.combos li>div{grid-column:1}.combos li>.der{grid-column:2;grid-row:1/span 2;text-align:right;font-size:14px}
+.combos a{color:var(--ink);font-weight:600}
+.combos .der button{min-height:36px;padding:0 10px;font-size:14px}
+.combos details summary{font-size:14px;color:var(--acc);min-height:28px}
 .acciones{display:flex;flex-wrap:wrap;gap:8px}
 .fila{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
 .fila input{flex:1 1 220px;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 10px;font-size:16px}
@@ -171,7 +190,7 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700;min-height:32px}
 <section class="panel" aria-labelledby="h-deck" id="panelDeck" hidden>
   <div class="cab">
     <div><h2 id="h-deck">Deck</h2><div class="mut sm" id="subDeck"></div><div class="temas" id="temasDeck"></div></div>
-    <div class="acciones"><button class="btn" id="btnGuardar">Guardar deck</button><button class="btn pri" id="copiar">Copiar lista para Moxfield</button></div>
+    <div class="acciones"><button class="btn" id="btnGuardar">Guardar deck</button><select id="formato" class="sel" aria-label="Formato de la lista"></select><button class="btn pri" id="copiar">Copiar lista</button></div>
   </div>
   <form class="guardar" id="formGuardar" hidden>
     <label for="nombreDeck" class="sm">Nombre del deck</label>
@@ -187,6 +206,7 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:700;min-height:32px}
     <div><strong class="sm">Roles</strong><ul class="roles" id="roles"></ul></div>
   </div>
   <div id="cortos"></div>
+  <div id="combos"></div>
   <div id="excl"></div>
   <div class="agregar">
     <label for="agregar" class="sm"><strong>Fijar una carta de tu colección</strong>: entra siempre y el deck se arma alrededor</label>
@@ -272,6 +292,17 @@ const AL = {
       if (/Creature/.test(c.t||"")) for (const s of c.sub||[]) tipos.add(s);
     }
     data._tipos = tipos; data._prep = true;
+    data.combos = data.combos || [];
+    const c2 = new Map();
+    for (const cb of data.combos) {
+      cb.inf = (cb.prod||[]).some(x=>/infinite/i.test(x));
+      if (cb.inf && cb.c.length === 2 && !(cb.falta||[]).length) {
+        const [a,b] = cb.c;
+        if (!c2.has(a)) c2.set(a, []); if (!c2.has(b)) c2.set(b, []);
+        c2.get(a).push({otra:b, cb}); c2.get(b).push({otra:a, cb});
+      }
+    }
+    data._c2 = c2;
   },
   calza: (c, th) => th.tribu ? ((c.sub||[]).includes(th.tribu) || new RegExp("\\b"+th.tribu+"s?\\b").test(c._txt||"") || (AL.PLURAL[th.tribu] && (c._txt||"").includes(AL.PLURAL[th.tribu]))) : c._t.has(th.id),
   temasCmd(data, cmd){
@@ -313,8 +344,10 @@ const AL = {
     if (gc.length) m.push(`${gc.length} Game Changer${gc.length>1?"s":""}`);
     if (mld.length) m.push("destrucción masiva de tierras");
     if (et.length) m.push(`${et.length} carta${et.length>1?"s":""} de turnos extra`);
-    const b = (gc.length>3 || mld.length || et.length>1) ? 4 : (gc.length || et.length) ? 3 : 2;
-    return { b, motivos: m, nombres: [...gc, ...mld, ...et].map(c=>c.n) };
+    const c2 = (res.combosDeck||[]).filter(cb=>cb.inf && cb.c.length===2);
+    if (c2.length) m.push(`${c2.length} combo${c2.length>1?"s":""} infinito${c2.length>1?"s":""} de 2 cartas`);
+    const b = (gc.length>3 || mld.length || et.length>1) ? 4 : (gc.length || et.length || c2.length) ? 3 : 2;
+    return { b, motivos: m, nombres: [...gc, ...mld, ...et].map(c=>c.n).concat(c2.map(cb=>cb.nc.join(" + "))) };
   },
   recMap(cmd){ const m=new Map(); for(const [k,s,i,c] of cmd.recs||[]) m.set(k,{s,i,c}); return m; },
   puntaje(card, cmd, ctx){
@@ -369,6 +402,7 @@ const AL = {
     }).sort((a,b)=>b.encaje-a.encaje);
   },
   construir(data, cmd, o){
+    AL.prep(data);
     const ctx = AL.ctx(data, cmd, o.modo);
     const ex = o.excluidas || new Set(), fij = o.fijas || new Set(), resv = o.reservadas || new Map(), ks = AL.ks(cmd);
     const pool = [], fueraBracket = [], fijasFuera = [];
@@ -395,7 +429,14 @@ const AL = {
     const gcMax = o.bracket <= 2 ? 0 : o.bracket === 3 ? 3 : 99;
     const tam = 100 - ks.length, objetivoNoTierras = tam - o.tierras;
     const meter = c => { deck.push(c); usado.add(c.k); if (c.gc) gc++; for (const r of c.r) if (r in cuenta) cuenta[r]++; };
-    const ok = c => !usado.has(c.k) && (!c.gc || gc < gcMax);
+    for (const k of ks) usado.add(k); // los comandantes cuentan para completar combos
+    const sinCombo2 = o.bracket <= 2;
+    const completa = c => (data._c2.get(c.k)||[]).find(x=>usado.has(x.otra));
+    const bloqueadas = new Set();
+    const ok = c => { if (usado.has(c.k) || (c.gc && gc >= gcMax)) return false;
+      if (sinCombo2 && !c.fija) { const x = completa(c); if (x) { if (!bloqueadas.has(c.k)) { bloqueadas.add(c.k);
+        fueraBracket.push({n:c.n, motivo:`completaría un combo infinito de 2 cartas con ${(data.coleccion[x.otra]||{}).n||x.otra}`}); } return false; } }
+      return true; };
     for (const c of hechizos) if (c.fija && deck.length < objetivoNoTierras) meter(c); // las fijas entran primero
     for (const [rol, meta] of [["wipe",o.wipe],["remocion",o.remocion],["ramp",o.ramp],["robo",o.robo]]) {
       for (const c of hechizos) {
@@ -418,6 +459,7 @@ const AL = {
     for (const c of tierrasPool) {
       if (tierras.length >= o.tierras) break;
       if (usado.has(c.k)) continue;
+      if (sinCombo2 && completa(c)) continue;
       const pm = (c.pm||[]).filter(x=>x!=="C");
       const util = ctx.recs.has(c.k) || ctx.ths.some(th=>AL.calza(c,th)) || (ci.length>1 && pm.filter(x=>ci.includes(x)).length>=2) || /any color|commander's color identity/i.test(c.txt||"");
       const fueraDeColor = pm.length && !pm.some(x=>ci.includes(x));
@@ -438,7 +480,8 @@ const AL = {
         let asignadas = 0; const cols = [...ci];
         cols.forEach((x,i)=>{ const n = i===cols.length-1 ? faltan-asignadas : Math.round(faltan*(tot? pips[x]/tot : 1/cols.length)); asignadas += n; if(n>0) basicas.push({n:BAS[x],q:n,color:x}); });
       }
-      for (const b of basicas) { const c = data.coleccion[b.n.toLowerCase()]; b.tengo = Math.max(0, (c ? c.q : 0) - (resv.get(b.n.toLowerCase())||0)); }
+      for (const b of basicas) { const c = data.coleccion[b.n.toLowerCase()];
+        b.tengo = o.basIlim ? b.q : Math.max(0, (c ? c.q : 0) - (resv.get(b.n.toLowerCase())||0)); b.ilim = !!o.basIlim; }
     }
     // recomendadas que no tienes
     const faltantes = [];
@@ -449,6 +492,8 @@ const AL = {
     }
     faltantes.sort((a,b)=>(Math.max(b.s,0)*2+b.i)-(Math.max(a.s,0)*2+a.i));
     if (gcMax < 99) for (const c of pool) if (c.gc && !usado.has(c.k)) fueraBracket.push({n:c.n, motivo:"Game Changer"});
+    const enDeck = new Set([...ks, ...deck.map(c=>c.k), ...tierras.map(c=>c.k)]);
+    const combosDeck = data.combos.filter(cb => !(cb.falta||[]).length && cb.c.every(k=>enDeck.has(k)));
     // cuotas que no se cumplieron: por qué y qué comprar
     const cortos = [];
     for (const rol of ["ramp","robo","remocion","wipe"]) {
@@ -465,7 +510,28 @@ const AL = {
       sug.sort((a,b)=>(Math.max(b.s,0)*2+b.i)-(Math.max(a.s,0)*2+a.i));
       cortos.push({rol, meta, tiene: cuenta[rol], enPool, sug: sug.slice(0,6)});
     }
-    return { deck, tierras, basicas, cuenta, gc, gcMax, fueraBracket, cortos, ths: ctx.ths, pool, usado, fijasFuera, reservadasN, faltantes: ctx.modo === "propio" ? [] : faltantes.slice(0,60), poolHechizos: hechizos.length };
+    for (const k of ks) usado.delete(k);
+    return { deck, tierras, basicas, cuenta, gc, gcMax, fueraBracket, cortos, ths: ctx.ths, pool, usado, fijasFuera, reservadasN, combosDeck, enDeck, faltantes: ctx.modo === "propio" ? [] : faltantes.slice(0,60), poolHechizos: hechizos.length };
+  },
+  combos(data, cmd, res){ // en el deck, armables con tu colección y a una carta
+    AL.prep(data);
+    const col = data.coleccion, ks = AL.ks(cmd);
+    const libre = k => ks.includes(k) || (col[k] && col[k].q > 0);
+    const enColor = cb => AL.ciSub(cb.ci||"", cmd.ci);
+    const pop = (a,b) => (b.pop||0) - (a.pop||0);
+    const enDeck = [], armables = [], aUna = [];
+    for (const cb of data.combos) {
+      if (!enColor(cb)) continue;
+      if (!(cb.falta||[]).length && cb.c.every(k=>res.enDeck.has(k))) enDeck.push(cb);
+      else if (!(cb.falta||[]).length && cb.c.every(libre)) armables.push(cb);
+      else if ((cb.falta||[]).length === 1) aUna.push(cb);
+    }
+    return { enDeck: enDeck.sort(pop), armables: armables.sort(pop), aUna: aUna.sort(pop) };
+  },
+  contarCombos(data, cmd){
+    AL.prep(data);
+    const col = data.coleccion, ks = AL.ks(cmd);
+    return data.combos.filter(cb => !(cb.falta||[]).length && AL.ciSub(cb.ci||"", cmd.ci) && cb.c.every(k=>ks.includes(k) || (col[k] && col[k].q>0))).length;
   },
   reemplazos(res, k, n=3){ // alternativas de tu colección con el mismo rol y curva parecida
     const c = [...res.deck, ...res.tierras].find(x=>x.k===k); if (!c) return [];
@@ -474,6 +540,24 @@ const AL = {
     return res.pool.filter(x => !res.usado.has(x.k) && x.r.includes("tierra") === tierra &&
         (tierra || (rs.length ? rs.some(r=>x.r.includes(r)) : /Creature/.test(x.t||"") === cria)))
       .map(x=>({...x, d: x.p - 4*Math.abs((x.cmc||0)-(c.cmc||0))})).sort((a,b)=>b.d-a.d).slice(0,n);
+  },
+  FORMATOS: {moxfield:"Moxfield", archidekt:"Archidekt", arena:"Arena / MTGO", texto:"Texto por categorías"},
+  exportar(fmt, cmdNs, items){ // items: [{n, q, g}] sin comandantes
+    const C = cmdNs, I = items;
+    if (fmt === "archidekt") return [...C.map(n=>`1x ${n} [Commander{top}]`), ...I.map(x=>`${x.q}x ${x.n} [${x.g}]`)].join("\n");
+    if (fmt === "arena") return ["Commander", ...C.map(n=>`1 ${n}`), "", "Deck", ...I.map(x=>`${x.q} ${x.n}`)].join("\n");
+    if (fmt === "texto") {
+      const L = [`// Comandante${C.length>1?"s":""}`, ...C.map(n=>`1 ${n}`)], gs = [...new Set(I.map(x=>x.g))];
+      for (const g of gs) { const xs = I.filter(x=>x.g===g); L.push("", `// ${g} (${xs.reduce((a,x)=>a+x.q,0)})`, ...xs.map(x=>`${x.q} ${x.n}`)); }
+      return L.join("\n");
+    }
+    return [...C.map(n=>`1 ${n}`), ...I.map(x=>`${x.q} ${x.n}`)].join("\n");
+  },
+  GRUPOS: [["Ramp",c=>c.r.includes("ramp")],["Robo",c=>c.r.includes("robo")],["Remoción",c=>c.r.includes("remocion")],["Wipes",c=>c.r.includes("wipe")],["Criaturas",c=>/creature/i.test(c.t||"")],["Otros",()=>true]],
+  grupoDe(c){ if ((c.r||[]).includes("tierra") || c.basica) return "Tierras"; return AL.GRUPOS.find(([,f])=>f({r:[], ...c}))[0]; },
+  itemsDe(res){
+    return [...res.deck.map(c=>({n:c.n, q:1, g:AL.grupoDe(c)})).sort((a,b)=>AL.GRUPOS.findIndex(x=>x[0]===a.g)-AL.GRUPOS.findIndex(x=>x[0]===b.g)),
+            ...res.tierras.map(c=>({n:c.n, q:1, g:"Tierras"})), ...res.basicas.map(b=>({n:b.n, q:b.q, g:"Tierras"}))];
   },
   texto(cmd, res){
     const L = (cmd.ns || [cmd.n]).map(n=>"1 "+n);
@@ -492,7 +576,8 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const pips = ci => (ci||"C").split("").map(c=>`<span class="pip" style="background:var(--${c})" title="${c}"></span>`).join("");
 const LS = "magicwizard.v1";
 let DATA = null, RANK = [], SEL = null, RES = null, ALT = null, ACTIVO = null;
-const OPC = {tierras:36, ramp:10, robo:10, remocion:8, wipe:3, bracket:3, modo:"popular", reservar:false};
+const OPC = {tierras:36, ramp:10, robo:10, remocion:8, wipe:3, bracket:3, modo:"popular", reservar:false, basIlim:null, formato:"moxfield"};
+const basIlim = () => OPC.basIlim ?? !!(DATA && DATA._basAuto);
 const AYUDA = {popular:"Ordena por cuántas de las cartas más jugadas en EDHREC tienes. El deck usa solo tus cartas, priorizando las populares.",
   propio:"Ignora lo que juega la comunidad. Detecta los temas de cada comandante y arma el deck por sinergia con lo que tienes."};
 const guardar = (k,v) => { try { localStorage.setItem(k, v); } catch(e) {} };
@@ -511,7 +596,7 @@ let _resv = {};
 const reservadas = cmdK => _resv[cmdK] || (_resv[cmdK] = (() => { const m = new Map();
   for (const d of DECKS) if (d.id !== ACTIVO && d.cmd !== cmdK) for (const [k,q] of d.cartas) m.set(k, (m.get(k)||0)+q);
   return m; })());
-const opts = (cmd, extra={}) => ({...OPC, excluidas: exDe(cmd.k), fijas: fxDe(cmd.k), reservadas: OPC.reservar ? reservadas(cmd.k) : null, ...extra});
+const opts = (cmd, extra={}) => ({...OPC, basIlim: basIlim(), excluidas: exDe(cmd.k), fijas: fxDe(cmd.k), reservadas: OPC.reservar ? reservadas(cmd.k) : null, ...extra});
 const setActivo = id => { ACTIVO = id; _resv = {}; guardar(LS+".activo", id || ""); };
 const fechaTxt = f => { try { return new Date(f).toLocaleDateString("es-CO", {day:"numeric", month:"short", year:"numeric"}); } catch(e) { return ""; } };
 
@@ -526,7 +611,10 @@ function cargar(texto, nombre){
   let d;
   try { d = JSON.parse(texto); } catch(e) { $("estado").textContent = "Ese archivo no es un JSON válido."; return; }
   if (!d || !d.coleccion || !d.comandantes) { $("estado").textContent = "El JSON no tiene el formato de mtg_pipeline.py."; return; }
-  DATA = d; AL.parejas(d); calcularRanking();
+  DATA = d; AL.parejas(d);
+  d._basTotal = Object.values(d.coleccion).filter(c=>c.basica).reduce((a,c)=>a+(c.total||0),0);
+  d._basAuto = d._basTotal < 20; // casi sin básicas registradas: se asume que las tiene de sobra
+  calcularRanking();
   const cartas = Object.values(d.coleccion).reduce((a,c)=>a+(c.total||0),0);
   const pares = d.comandantes.filter(c=>c.pareja).length;
   $("estado").textContent = `${nombre || d.fuente}: ${cartas} cartas, ${d.comandantes.length - pares} comandantes${pares ? ` y ${pares} parejas` : ""}, generado ${d.generado}` +
@@ -542,7 +630,7 @@ const faltaBas = res => res.basicas.filter(b=>b.tengo<b.q).map(b=>({n:b.n, falta
 const bmaxDe = cmd => AL.bracketDeck(AL.construir(DATA, cmd, opts(cmd, {bracket:4})));
 function calcularRanking(){
   RANK = OPC.modo === "propio" ? AL.rankingPropio(DATA) : AL.ranking(DATA);
-  for (const r of RANK) { r.fb = faltaBas(AL.construir(DATA, r.cmd, opts(r.cmd))); r.bmax = bmaxDe(r.cmd); }
+  for (const r of RANK) { r.fb = faltaBas(AL.construir(DATA, r.cmd, opts(r.cmd))); r.bmax = bmaxDe(r.cmd); r.nc = AL.contarCombos(DATA, r.cmd); }
 }
 function pintarModo(){
   for (const b of document.querySelectorAll(".modo button")) b.setAttribute("aria-pressed", b.dataset.modo === OPC.modo);
@@ -555,7 +643,7 @@ function pintarRanking(){
   const max = Math.max(1, ...RANK.map(r=>r.encaje));
   $("ranking").innerHTML = RANK.filter(r => (!q || r.cmd.n.toLowerCase().includes(q)) && (!fc || r.cmd.ci.includes(fc)) && (!fbr || r.bmax.b === fbr) && (!sb || !r.fb.length)).map(r => `
     <tr tabindex="0" data-k="${esc(r.cmd.k)}" class="${SEL && SEL.k===r.cmd.k ? "sel" : ""}">
-      <td>${pips(r.cmd.ci)} ${esc(r.cmd.n)} <span class="tag b${r.bmax.b}" title="${r.bmax.motivos.length ? esc(r.bmax.motivos.join(", ")) : "Sin Game Changers, destrucción masiva de tierras ni turnos extra"}">B${r.bmax.b}</span>${r.cmd.pareja ? ' <span class="tag" title="Dos comandantes: Partner, Background o similar">Pareja</span>' : ""}${r.fb.length ? ` <span class="tag falta" title="${esc(r.fb.map(b=>`Necesita ${b.q} ${b.n}, tienes ${b.tengo}`).join(". "))}">faltan ${r.fb.reduce((a,b)=>a+b.falta,0)} básicas</span>` : ""}${r.cmd.edhrec || OPC.modo === "propio" ? "" : ' <span class="tag">sin EDHREC</span>'}</td>
+      <td>${pips(r.cmd.ci)} ${esc(r.cmd.n)} <span class="tag b${r.bmax.b}" title="${r.bmax.motivos.length ? esc(r.bmax.motivos.join(", ")) : "Sin Game Changers, destrucción masiva de tierras ni turnos extra"}">B${r.bmax.b}</span>${r.cmd.pareja ? ' <span class="tag" title="Dos comandantes: Partner, Background o similar">Pareja</span>' : ""}${r.nc ? ` <span class="tag" title="Combos de Commander Spellbook que puedes armar con tu colección en estos colores">${r.nc} combo${r.nc>1?"s":""}</span>` : ""}${r.fb.length ? ` <span class="tag falta" title="${esc(r.fb.map(b=>`Necesita ${b.q} ${b.n}, tienes ${b.tengo}`).join(". "))}">faltan ${r.fb.reduce((a,b)=>a+b.falta,0)} básicas</span>` : ""}${r.cmd.edhrec || OPC.modo === "propio" ? "" : ' <span class="tag">sin EDHREC</span>'}</td>
       <td class="num${OPC.modo === "propio" ? " tc" : ""}">${OPC.modo === "propio" ? (r.temas.map(t=>`<div>${esc(t.t)} <b>${t.n}</b></div>`).join("") || `${r.pool} en color`) : r.cmd.edhrec ? `${r.tengo} / ${r.total}` : `${r.pool} en color`}</td>
       <td class="num">${Math.round(r.encaje/max*100)}<div class="bar"><i style="width:${r.encaje/max*100}%"></i></div></td>
     </tr>`).join("") || `<tr><td colspan="3" class="mut">Ningún comandante coincide.</td></tr>`;
@@ -575,7 +663,8 @@ function pintarAjustes(){
   const sl = (id, txt, min, max) => `<label>${txt}: <b id="v-${id}">${OPC[id]}</b><input type="range" id="o-${id}" min="${min}" max="${max}" value="${OPC[id]}"></label>`;
   $("ajustes").innerHTML = sl("tierras","Tierras",30,42) + sl("ramp","Ramp",4,16) + sl("robo","Robo",4,16) + sl("remocion","Remoción",3,14) + sl("wipe","Wipes",0,6) +
     `<label>Bracket<select id="o-bracket">${[[2,"1 y 2: sin Game Changers"],[3,"3: hasta 3 Game Changers"],[4,"4 y 5: sin límite"]].map(([v,t])=>`<option value="${v}" ${OPC.bracket==v?"selected":""}>${t}</option>`).join("")}</select></label>` +
-    `<label class="chk" style="grid-column:1/-1"><input type="checkbox" id="o-reservar" ${OPC.reservar?"checked":""}> Descontar las cartas que ya están en mis otros decks guardados</label>`;
+    `<label class="chk" style="grid-column:1/-1"><input type="checkbox" id="o-reservar" ${OPC.reservar?"checked":""}> Descontar las cartas que ya están en mis otros decks guardados</label>` +
+    `<label class="chk" style="grid-column:1/-1"><input type="checkbox" id="o-basIlim" ${basIlim()?"checked":""}> Tengo tierras básicas de sobra (no las cuento como parte de la colección)${OPC.basIlim === null && DATA._basAuto ? ` <span class="mut sm">· activado porque tu colección trae ${DATA._basTotal} básicas</span>` : ""}</label>`;
 }
 
 const NR = {ramp:"ramp", robo:"robo", remocion:"remoción", wipe:"wipes"};
@@ -603,6 +692,8 @@ function construir(){
   if (RES.fijasFuera.length) av.push(`Fijaste cartas que no pueden entrar: ${RES.fijasFuera.map(x=>`${x.n} (${x.motivo})`).join(", ")}.`);
   const fijasBr = [...RES.deck, ...RES.tierras].filter(c=>c.fija && (AL.restringida(c, OPC.bracket) || (c.gc && RES.gcMax === 0)));
   if (fijasBr.length) av.push(`Fijaste cartas que este bracket no permite: ${fijasBr.map(c=>c.n).join(", ")}. Entran igual porque las fijaste.`);
+  const c2f = OPC.bracket <= 2 ? RES.combosDeck.filter(cb=>cb.inf && cb.c.length===2) : [];
+  if (c2f.length) av.push(`El deck tiene ${c2f.length > 1 ? "combos infinitos" : "un combo infinito"} de 2 cartas, que los brackets 1 y 2 no permiten: ${c2f.map(cb=>cb.nc.join(" + ")).join(", ")}. Entró porque fijaste sus cartas.`);
   const rr2 = RANK.find(r=>r.cmd.k===SEL.k); if (rr2 && JSON.stringify(rr2.fb) !== JSON.stringify(fbs)) { rr2.fb = fbs; pintarRanking(); }
   const bm = bmaxDe(SEL);
   const rr = RANK.find(r=>r.cmd.k===SEL.k); if (rr && rr.bmax.b !== bm.b) { rr.bmax = bm; pintarRanking(); }
@@ -647,6 +738,22 @@ function construir(){
     return `<div class="corto"><p><strong>${NR[x.rol][0].toUpperCase()+NR[x.rol].slice(1)}: ${x.tiene} de ${x.meta}.</strong> ${por}</p>${sug}</div>`;
   }).join("") + `</div>` : "";
 
+  // ----- combos
+  const CB = AL.combos(DATA, SEL, RES);
+  const link = cb => `https://commanderspellbook.com/combo/${encodeURIComponent(cb.id)}/`;
+  const filaCb = (cb, der) => `<li><div><a href="${link(cb)}" target="_blank" rel="noopener" title="Ver en Commander Spellbook">${cb.nc.map(esc).join(" + ")}</a>${cb.inf ? ' <span class="tag">infinito</span>' : ""}</div>` +
+    `<div class="sm mut">${esc((cb.prod||[]).slice(0,3).join(" · "))}${(cb.req||[]).length ? ` · requiere: ${esc(cb.req.join(", "))}` : ""}</div>${der ? `<div class="der">${der}</div>` : ""}</li>`;
+  const listaCb = (titulo, cbs, der) => !cbs.length ? "" : `<h4>${titulo} (${cbs.length})</h4><ul>${cbs.slice(0,6).map(cb=>filaCb(cb, der(cb))).join("")}</ul>` +
+    (cbs.length > 6 ? `<details><summary>Ver ${cbs.length-6} más</summary><ul>${cbs.slice(6,60).map(cb=>filaCb(cb, der(cb))).join("")}</ul></details>` : "");
+  const precio = k => { const e = DATA.extra[k]; return e && e.usd != null ? ` ($${e.usd.toFixed(2)})` : ""; };
+  const nomK = k => (DATA.extra[k]||DATA.coleccion[k]||{}).n || k;
+  $("combos").innerHTML = !DATA.combos.length ? (DATA.version >= 3 ? "" : `<div class="combos"><h3>Combos</h3><p class="sm mut">Vuelve a correr mtg_pipeline.py para ver los combos de Commander Spellbook.</p></div>`) :
+    `<div class="combos"><h3>Combos de Commander Spellbook</h3>` +
+    (CB.enDeck.length + CB.armables.length + CB.aUna.length ? "" : `<p class="sm mut">No hay combos conocidos con tus cartas en estos colores.</p>`) +
+    listaCb("En este deck", CB.enDeck, () => "") +
+    listaCb("Puedes armarlos con tu colección", CB.armables, cb => `<button class="btn" data-combo="${esc(cb.id)}">Agregar al deck</button>`) +
+    listaCb("Te falta una carta", CB.aUna, cb => `<span class="mut">Falta ${esc(nomK(cb.falta[0]))}${precio(cb.falta[0])}</span>`) + `</div>`;
+
   // ----- excluidas
   const ex = [...exDe(SEL.k)];
   $("excl").innerHTML = ex.length ? `<strong class="sm">Excluidas de este deck (toca para devolver)</strong><div class="chips">${ex.map(k=>`<button data-in="${esc(k)}">${esc((DATA.coleccion[k]||{}).n||k)} ↺</button>`).join("")}</div>` : "";
@@ -675,7 +782,7 @@ function construir(){
   };
   $("grupos").innerHTML = `<div class="grupo"><h3>Comandante${ks.length>1?"s":""}</h3><ul>${(SEL.ns||[SEL.n]).map(n=>`<li><span class="nm">${esc(n)}</span></li>`).join("")}</ul></div>` +
     grupos.filter(g=>g.cs.length).map(g=>`<div class="grupo"><h3>${g.t} (${g.cs.length})</h3><ul>${g.cs.map(li).join("")}</ul></div>`).join("") +
-    (RES.basicas.length ? `<div class="grupo"><h3>Básicas</h3><ul>${RES.basicas.map(b=>`<li><span class="nm">${b.q} ${b.n}</span><span class="mut sm">tienes ${b.tengo}</span></li>`).join("")}</ul></div>` : "");
+    (RES.basicas.length ? `<div class="grupo"><h3>Básicas</h3><ul>${RES.basicas.map(b=>`<li><span class="nm">${b.q} ${b.n}</span><span class="mut sm">${b.ilim ? "de sobra" : "tienes " + b.tengo}</span></li>`).join("")}</ul></div>` : "");
   $("faltan").hidden = OPC.modo === "propio";
   $("faltanBody").innerHTML = RES.faltantes.map(c=>`<tr><td>${pips(c.ci)} ${esc(c.n)}</td><td class="mut">${esc((c.t||"").split("—")[0])}</td><td class="num">${c.s.toFixed(2)}</td><td class="num">${Math.round(c.i*100)}%</td><td class="num">${c.usd!=null?"$"+c.usd.toFixed(2):"–"}</td></tr>`).join("") || `<tr><td colspan="5" class="mut">Sin datos de EDHREC para este comandante.</td></tr>`;
 }
@@ -694,7 +801,7 @@ function snapshot(){
   const ks = AL.ks(SEL);
   const cartas = [...ks.map(k=>[k,1]), ...[...RES.deck, ...RES.tierras].map(c=>[c.k,1]), ...RES.basicas.map(b=>[b.n.toLowerCase(), b.q])];
   const {tierras, ramp, robo, remocion, wipe, bracket} = OPC;
-  return { cmd: SEL.k, cmdN: SEL.n, ci: SEL.ci, modo: OPC.modo, opc: {tierras, ramp, robo, remocion, wipe, bracket},
+  return { cmd: SEL.k, cmdN: SEL.n, ns: SEL.ns || [SEL.n], ci: SEL.ci, modo: OPC.modo, opc: {tierras, ramp, robo, remocion, wipe, bracket},
     fijas: [...fxDe(SEL.k)], excl: [...exDe(SEL.k)], cartas, total: cartas.reduce((a,[,q])=>a+q,0), lista: AL.texto(SEL, RES), fecha: new Date().toISOString() };
 }
 function guardarDeck(nuevo){
@@ -742,7 +849,7 @@ $("ajustes").addEventListener("input", e => {
   OPC[id] = e.target.type === "checkbox" ? e.target.checked : +e.target.value;
   const v = $("v-"+id); if (v) v.textContent = OPC[id];
   guardar(LS+".opc", JSON.stringify(OPC)); construir();
-  if (id === "tierras" || id === "reservar") { clearTimeout(window._rt); window._rt = setTimeout(()=>{ calcularRanking(); pintarRanking(); }, 300); }
+  if (id === "tierras" || id === "reservar" || id === "basIlim") { clearTimeout(window._rt); window._rt = setTimeout(()=>{ calcularRanking(); pintarRanking(); }, 300); }
 });
 const sacar = k => { exDe(SEL.k).add(k); fxDe(SEL.k).delete(k); };
 $("grupos").addEventListener("click", e => {
@@ -765,7 +872,43 @@ const fijarBuscada = () => {
 };
 $("btnAgregar").addEventListener("click", fijarBuscada);
 $("agregar").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); fijarBuscada(); } });
-$("copiar").addEventListener("click", () => copiarTexto(AL.texto(SEL, RES), $("copiar"), "Copiar lista para Moxfield"));
+$("formato").innerHTML = Object.entries(AL.FORMATOS).map(([v,t])=>`<option value="${v}">para ${t}</option>`).join("");
+$("formato").addEventListener("change", e => { OPC.formato = e.target.value; guardar(LS+".opc", JSON.stringify(OPC)); });
+$("copiar").addEventListener("click", () => copiarTexto(AL.exportar(OPC.formato, SEL.ns || [SEL.n], AL.itemsDe(RES)), $("copiar"), "Copiar lista"));
+$("combos").addEventListener("click", e => {
+  const b = e.target.closest("button[data-combo]"); if (!b) return;
+  const cb = DATA.combos.find(x=>x.id===b.dataset.combo); if (!cb) return;
+  const ks = AL.ks(SEL);
+  for (const k of cb.c) if (!ks.includes(k)) { fxDe(SEL.k).add(k); exDe(SEL.k).delete(k); }
+  persistir(SEL.k); construir();
+});
+const itemsGuardado = d => {
+  const ks = d.cmd.split("+");
+  return d.cartas.filter(([k])=>!ks.includes(k)).map(([k,q]) => { const c = DATA && DATA.coleccion[k];
+    return c ? {n:c.n, q, g:AL.grupoDe(c)} : {n: k.replace(/\b\w/g, x=>x.toUpperCase()), q, g:"Otros"}; })
+    .sort((a,b)=>["Ramp","Robo","Remoción","Wipes","Criaturas","Otros","Tierras"].indexOf(a.g)-["Ramp","Robo","Remoción","Wipes","Criaturas","Otros","Tierras"].indexOf(b.g));
+};
+const textoGuardado = d => DATA ? AL.exportar(OPC.formato, d.ns || [d.cmdN], itemsGuardado(d)) : d.lista;
+$("expDecks").addEventListener("click", () => copiarTexto(JSON.stringify({app:"magic-wizard", version:1, exportado:new Date().toISOString(), decks:DECKS}, null, 1), $("expDecks"), "Copiar todos (JSON)"));
+$("impDecks").addEventListener("click", () => { const p = $("impPanel"); p.hidden = !p.hidden; $("impDecks").setAttribute("aria-expanded", !p.hidden); if (!p.hidden) $("impTxt").focus(); });
+$("impFile").addEventListener("change", e => { const f = e.target.files[0]; if (f) f.text().then(t => { $("impTxt").value = t; }); });
+$("impOk").addEventListener("click", () => {
+  let j; try { j = JSON.parse($("impTxt").value); } catch(e) { $("impMsg").textContent = "Eso no es un JSON válido."; return; }
+  const lista = Array.isArray(j) ? j : (j && Array.isArray(j.decks) ? j.decks : null);
+  if (!lista) { $("impMsg").textContent = "No encontré decks en ese JSON."; return; }
+  let nuevos = 0, iguales = 0, malos = 0;
+  for (const d of lista) {
+    if (!d || typeof d.cmd !== "string" || !Array.isArray(d.cartas) || typeof d.nombre !== "string") { malos++; continue; }
+    const mismo = DECKS.find(x=>x.id===d.id);
+    if (mismo && JSON.stringify(mismo.cartas) === JSON.stringify(d.cartas)) { iguales++; continue; }
+    DECKS.push({...d, id: mismo || !d.id ? Date.now().toString(36) + Math.random().toString(36).slice(2,6) : String(d.id),
+      fijas: Array.isArray(d.fijas) ? d.fijas : [], excl: Array.isArray(d.excl) ? d.excl : [], fecha: d.fecha || new Date().toISOString()});
+    nuevos++;
+  }
+  _resv = {}; guardarDecks(); pintarMis();
+  $("impMsg").textContent = `Importados: ${nuevos}.` + (iguales ? ` Ya estaban: ${iguales}.` : "") + (malos ? ` Sin el formato esperado: ${malos}.` : "");
+  if (nuevos) { $("impTxt").value = ""; if (DATA && SEL) { if (OPC.reservar) { calcularRanking(); pintarRanking(); } construir(); } }
+});
 $("btnGuardar").addEventListener("click", () => {
   const f = $("formGuardar"); f.hidden = !f.hidden; if (f.hidden) return;
   const dA = DECKS.find(d=>d.id===ACTIVO);
@@ -779,7 +922,7 @@ $("cancelGuardar").addEventListener("click", () => { $("formGuardar").hidden = t
 $("misDecks").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.abrir) abrirDeck(b.dataset.abrir);
-  else if (b.dataset.copiar) { const d = DECKS.find(x=>x.id===b.dataset.copiar); if (d) copiarTexto(d.lista, b, "Copiar"); }
+  else if (b.dataset.copiar) { const d = DECKS.find(x=>x.id===b.dataset.copiar); if (d) copiarTexto(textoGuardado(d), b, "Copiar"); }
   else if (b.dataset.borrar) {
     if (!b.dataset.conf) { b.dataset.conf = "1"; b.textContent = "¿Seguro?"; setTimeout(()=>{ if (b.isConnected) { delete b.dataset.conf; b.textContent = "Eliminar"; } }, 3000); return; }
     DECKS = DECKS.filter(d=>d.id!==b.dataset.borrar); if (ACTIVO === b.dataset.borrar) setActivo(null);
@@ -789,7 +932,7 @@ $("misDecks").addEventListener("click", e => {
 });
 try { Object.assign(OPC, JSON.parse(leer(LS+".opc") || "{}")); } catch(e) {}
 { const a = leer(LS+".activo"); if (a && DECKS.some(d=>d.id===a)) ACTIVO = a; }
-pintarModo(); pintarMis();
+pintarModo(); pintarMis(); $("formato").value = OPC.formato in AL.FORMATOS ? OPC.formato : "moxfield";
 const prev = leer(LS+".data"); if (prev) cargar(prev);
 }
 </script>

@@ -95,6 +95,18 @@ tags = {"ramp": ["sol ring", "arcane signet", "cultivate", "farseek", "rampant g
         "sweeper": ["blasphemous act", "cleansing nova"]}
 for t in ["spot-removal", "board-wipe", "boardwipe", "mass-removal"]: tags.setdefault(t, [])
 for t, ns in tags.items(): json.dump(ns, open(f"cache_mtg/tagger/{t}.json", "w"))
+# Commander Spellbook simulado: misma firma que calcula el script (nombres de la colección ordenados)
+import hashlib
+firma = hashlib.sha1("\n".join(sorted(names)).encode("utf-8")).hexdigest()
+def combo(i, cartas, prod, ci, req=()):
+    return {"id": f"{i}-{i+1}", "nc": cartas, "c": [c.lower() for c in cartas], "req": list(req), "prod": prod,
+            "ci": ci, "bt": "C", "pop": 1000 - i, "mana": ""}
+json.dump({"firma": firma, "combos": [
+    combo(1, ["Llanowar Elves", "Elvish Mystic"], ["Infinite green mana"], "G"),           # 2 cartas, infinito
+    combo(2, ["Sol Ring", "Gilded Lotus", "Greater Good"], ["Infinite colorless mana", "Draw cards"], "G"),
+    combo(3, ["Cultivate", "Craterhoof Behemoth"], ["Win the game"], "G"),               # a una carta
+    combo(4, ["Swords to Plowshares", "Counterspell"], ["Infinite lifegain"], "WU"),
+]}, open("cache_mtg/spellbook.json", "w"))
 # EDHREC simulado para 3 comandantes, formato container.json_dict.cardlists
 pool = [c["name"] for c in cards if c.get("layout") != "token"]
 for cmd in ["Ghalta, Primal Hunger", "Galactus, Devourer of Worlds", "Hulk, Gamma Goliath"]:
